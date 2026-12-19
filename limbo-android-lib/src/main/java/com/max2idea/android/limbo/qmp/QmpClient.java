@@ -47,48 +47,102 @@ public class QmpClient {
 		external = value;
 	}
 	public synchronized static String sendCommand(String command) {
+		if (external) {
+			return sendCommandToTcp(Config.QMPServer, Config.QMPPort, command);
+		}
+		return sendCommandToSocket(LimboApplication.getLocalQMPSocketPath(), command);
+	}
+
+	/**
+	 * Sends a QMP command to an isolated per-VM Unix-domain socket.
+	 */
+	public synchronized static String sendCommandToSocket(String unixSocketPath, String command) {
+		if (unixSocketPath == null || unixSocketPath.trim().isEmpty()) {
+			Log.w(TAG, "QMP unix socket path is empty");
+			return null;
+		}
 		String response = null;
-		int trial=0;
-		Socket pingSocket = null;
 		LocalSocket localSocket = null;
 		PrintWriter out = null;
 		BufferedReader in = null;
-
 		try {
-		    if(external) {
-                pingSocket = new Socket(Config.QMPServer, Config.QMPPort);
-                pingSocket.setSoTimeout(5000);
-                out = new PrintWriter(pingSocket.getOutputStream(), true);
-                in = new BufferedReader(new InputStreamReader(pingSocket.getInputStream()));
-		    } else {
-		        localSocket = new LocalSocket();
-		        String localQMPSocketPath = LimboApplication.getLocalQMPSocketPath();
-                LocalSocketAddress localSocketAddr = new LocalSocketAddress(localQMPSocketPath, LocalSocketAddress.Namespace.FILESYSTEM);
-                localSocket.connect(localSocketAddr);
-                localSocket.setSoTimeout(5000);
-                out = new PrintWriter(localSocket.getOutputStream(), true);
-                in = new BufferedReader(new InputStreamReader(localSocket.getInputStream()));
-            }
+			localSocket = new LocalSocket();
+			LocalSocketAddress localSocketAddr = new LocalSocketAddress(
+					unixSocketPath.trim(), LocalSocketAddress.Namespace.FILESYSTEM);
+			localSocket.connect(localSocketAddr);
+			localSocket.setSoTimeout(5000);
+			out = new PrintWriter(localSocket.getOutputStream(), true);
+			in = new BufferedReader(new InputStreamReader(localSocket.getInputStream()));
 			sendRequest(out, QmpClient.requestCommandMode);
-			response = tryGetResponse(in);
+			tryGetResponse(in);
 			sendRequest(out, command);
 			response = tryGetResponse(in);
 		} catch (Exception e) {
-			e.printStackTrace();
-		} finally {
-			if (out != null)
-				out.close();
-			try {
-				if (in != null)
-					in.close();
-				if (pingSocket != null)
-					pingSocket.close();
-			} catch (IOException e) {
+			Log.w(TAG, "QMP socket error (" + unixSocketPath + "): " + e.getMessage());
+			if (Config.debugQmp) {
 				e.printStackTrace();
 			}
+		} finally {
+			if (out != null) {
+				out.close();
+			}
+			try {
+				if (in != null) {
+					in.close();
+				}
+				if (localSocket != null) {
+					localSocket.close();
+				}
+			} catch (IOException e) {
+				Log.w(TAG, "Error closing QMP local socket: " + e.getMessage());
+			}
 		}
-		if(Config.debugQmp)
+		if (Config.debugQmp) {
 			Log.d(TAG, "Response: " + response);
+		}
+		return response;
+	}
+
+	/**
+	 * Sends a QMP command over TCP (loopback recommended).
+	 */
+	public synchronized static String sendCommandToTcp(String host, int port, String command) {
+		String response = null;
+		Socket pingSocket = null;
+		PrintWriter out = null;
+		BufferedReader in = null;
+		try {
+			pingSocket = new Socket(host, port);
+			pingSocket.setSoTimeout(5000);
+			out = new PrintWriter(pingSocket.getOutputStream(), true);
+			in = new BufferedReader(new InputStreamReader(pingSocket.getInputStream()));
+			sendRequest(out, QmpClient.requestCommandMode);
+			tryGetResponse(in);
+			sendRequest(out, command);
+			response = tryGetResponse(in);
+		} catch (Exception e) {
+			Log.w(TAG, "QMP TCP error (" + host + ":" + port + "): " + e.getMessage());
+			if (Config.debugQmp) {
+				e.printStackTrace();
+			}
+		} finally {
+			if (out != null) {
+				out.close();
+			}
+			try {
+				if (in != null) {
+					in.close();
+				}
+				if (pingSocket != null) {
+					pingSocket.close();
+				}
+			} catch (IOException e) {
+				Log.w(TAG, "Error closing QMP TCP socket: " + e.getMessage());
+			}
+		}
+		if (Config.debugQmp) {
+			Log.d(TAG, "Response: " + response);
+		}
 		return response;
 	}
 
@@ -252,5 +306,9 @@ public class QmpClient {
 
 	public static String getStateCommand() {
 		return "{ \"execute\": \"query-status\" }";
+	}
+
+	public static String getQuitCommand() {
+		return "{ \"execute\": \"quit\" }";
 	}
 }

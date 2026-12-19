@@ -44,6 +44,8 @@ import com.max2idea.android.limbo.main.LimboActivity;
 import com.max2idea.android.limbo.main.LimboSettingsManager;
 import com.max2idea.android.limbo.network.NetworkUtils;
 import com.max2idea.android.limbo.toast.ToastUtils;
+import com.max2idea.android.limbo.vm.VmInstance;
+import com.max2idea.android.limbo.vm.VmManager;
 
 /** MachineService is responsible only for owning and starting the thread that executes the jni part
  * This implementation is needed for Android to make sure that the process is started from a
@@ -52,6 +54,7 @@ import com.max2idea.android.limbo.toast.ToastUtils;
   */
 public class MachineService extends Service {
     public static final int notifID = 1000;
+    public static final String EXTRA_VM_ID = "vm_id";
     private static final String TAG = "MachineService";
     private static MachineService service;
     public Thread limboThread;
@@ -59,6 +62,8 @@ public class MachineService extends Service {
     private Notification mNotification;
     private WifiLock mWifiLock;
     private WakeLock mWakeLock;
+    private String activeVmId;
+    private int activeNotifId = notifID;
 
     public static MachineService getService() {
         return service;
@@ -76,6 +81,9 @@ public class MachineService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null || intent.getAction() == null) {
+            return START_NOT_STICKY;
+        }
         final String action = intent.getAction();
         final Bundle b = intent.getExtras();
 
@@ -85,6 +93,14 @@ public class MachineService extends Service {
         if (action.equals(Config.ACTION_START)) {
             if (MachineController.getInstance().getMachine() == null)
                 return START_NOT_STICKY;
+
+            activeVmId = (b != null) ? b.getString(EXTRA_VM_ID, null) : null;
+            if (activeVmId != null) {
+                VmInstance instance = VmManager.getInstance(this).getInstanceById(activeVmId);
+                activeNotifId = (instance != null) ? instance.getNotificationId() : notifID;
+            } else {
+                activeNotifId = notifID;
+            }
 
             String text = MachineController.getInstance().getMachine().getName() + ": VM Running";
             if (MachineController.getInstance().isVNCEnabled()) {
@@ -116,14 +132,14 @@ public class MachineService extends Service {
     }
 
     private void startVM() {
-        //XXX: wait till logging starts capturing
         try {
-            Thread.sleep(1000);
+            Thread.sleep(500);
         } catch (InterruptedException e) {
-            e.printStackTrace();
+            Thread.currentThread().interrupt();
         }
 
-        Log.d(TAG, "Starting VM: " + MachineController.getInstance().getMachine().getName());
+        Machine machine = MachineController.getInstance().getMachine();
+        Log.d(TAG, "Starting VM: " + (machine != null ? machine.getName() : "unknown"));
         setupLocks();
 
         // notify we started
@@ -132,33 +148,36 @@ public class MachineService extends Service {
         //set the exit code before we start
         LimboSettingsManager.setExitCode(service, Config.EXIT_UNKNOWN);
 
-        String res = MachineController.getInstance().start();
-
-        // If the vm exits with a use requested shutdown
-        // TODO: create int return codes instead of strings
-        if (res != null) {
-            if (!res.equals("VM shutdown")) {
-                ToastUtils.toastLong(service, res);
-                Log.e(TAG, res);
-            } else {
-                Log.d(TAG, res);
-                //set the exit code
-                LimboSettingsManager.setExitCode(service, Config.EXIT_SUCCESS);
+        String res = null;
+        int exitCode = Config.EXIT_SUCCESS;
+        String errorMsg = null;
+        try {
+            res = MachineController.getInstance().start();
+            if (res != null) {
+                if (!res.equals("VM shutdown")) {
+                    ToastUtils.toastLong(service, res);
+                    Log.e(TAG, res);
+                    exitCode = Config.EXIT_UNKNOWN;
+                    errorMsg = res;
+                } else {
+                    Log.d(TAG, res);
+                    LimboSettingsManager.setExitCode(service, Config.EXIT_SUCCESS);
+                }
             }
-            try {
-                Thread.sleep(2000);
-            } catch (InterruptedException e) {
-                e.printStackTrace();
+        } catch (Throwable t) {
+            exitCode = Config.EXIT_UNKNOWN;
+            errorMsg = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+            Log.e(TAG, "VM thread failed: " + errorMsg, t);
+            ToastUtils.toastLong(service, errorMsg);
+        } finally {
+            if (activeVmId != null) {
+                VmManager.getInstance(this).markStopped(activeVmId, exitCode, errorMsg);
             }
-            ToastUtils.toastLong(service, res);
+            cleanUp();
+            limboThread = null;
+            stopService();
+            Log.d(TAG, "VM service stopped cleanly without System.exit(0)");
         }
-
-        cleanUp();
-        stopService();
-
-        Log.d(TAG, "Exiting Limbo");
-        //XXX: We exit here to force unload the native libs
-        System.exit(0);
     }
 
 
@@ -173,21 +192,27 @@ public class MachineService extends Service {
             return;
         }
         Intent intent = new Intent(service.getApplicationContext(), Config.clientClass);
-        PendingIntent pi = PendingIntent.getActivity(service.getApplicationContext(), 0, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT);
+        int pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            pendingFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent pi = PendingIntent.getActivity(service.getApplicationContext(), activeNotifId, intent, pendingFlags);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel chan = new NotificationChannel(Config.notificationChannelID, Config.notificationChannelName, NotificationManager.IMPORTANCE_NONE);
             NotificationManager notifService = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            notifService.createNotificationChannel(chan);
+            if (notifService != null) {
+                notifService.createNotificationChannel(chan);
+            }
             builder = new NotificationCompat.Builder(service, Config.notificationChannelID);
-        } else
+        } else {
             builder = new NotificationCompat.Builder(service, "");
+        }
         mNotification = builder.setContentIntent(pi).setContentTitle(getString(R.string.app_name)).setContentText(text)
                 .setSmallIcon(R.drawable.limbo)
                 .setLargeIcon(BitmapFactory.decodeResource(service.getResources(), R.drawable.limbo)).build();
         mNotification.tickerText = text;
         mNotification.flags |= Notification.FLAG_ONGOING_EVENT;
-        service.startForeground(notifID, mNotification);
+        service.startForeground(activeNotifId, mNotification);
     }
 
     public void updateServiceNotification(String text) {
@@ -196,22 +221,33 @@ public class MachineService extends Service {
             mNotification = builder.build();
             NotificationManager mNotificationManager = (NotificationManager)
                     service.getApplicationContext().getSystemService(Context.NOTIFICATION_SERVICE);
-            mNotificationManager.notify(notifID, mNotification);
+            if (mNotificationManager != null) {
+                mNotificationManager.notify(activeNotifId, mNotification);
+            }
         }
     }
 
     private void setupLocks() {
         WifiManager wm = (WifiManager) service.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-        mWifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, Config.wifiLockTag);
-        mWifiLock.setReferenceCounted(false);
+        if (wm != null) {
+            mWifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, Config.wifiLockTag);
+            mWifiLock.setReferenceCounted(false);
+        }
 
         PowerManager pm = (PowerManager) service.getApplicationContext().getSystemService(Context.POWER_SERVICE);
-        mWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, Config.wakeLockTag);
-        mWakeLock.setReferenceCounted(false);
+        if (pm != null) {
+            mWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, Config.wakeLockTag);
+            mWakeLock.setReferenceCounted(false);
+        }
     }
 
     public void onDestroy() {
         Log.d(TAG, "Service destroyed");
+        releaseLocks();
+        limboThread = null;
+        if (service == this) {
+            service = null;
+        }
         super.onDestroy();
     }
 

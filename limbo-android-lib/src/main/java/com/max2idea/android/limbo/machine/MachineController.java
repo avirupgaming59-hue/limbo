@@ -28,8 +28,8 @@ import com.max2idea.android.limbo.jni.MachineExecutorFactory;
 import com.max2idea.android.limbo.main.LimboApplication;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.Observer;
+import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -42,8 +42,8 @@ public class MachineController {
     private static MachineController mSingleton;
     private final ExecutorService saveVmStatusExecutor = Executors.newFixedThreadPool(1);
     private final MachineExecutor machineExecutor;
-    private final HashSet<OnMachineStatusChangeListener> onMachineStatusChangeListeners = new HashSet<>();
-    private final HashSet<OnEventListener> onEventListeners = new HashSet<>();
+    private final CopyOnWriteArraySet<OnMachineStatusChangeListener> onMachineStatusChangeListeners = new CopyOnWriteArraySet<>();
+    private final CopyOnWriteArraySet<OnEventListener> onEventListeners = new CopyOnWriteArraySet<>();
     private final Class<MachineService> serviceClass;
     private final IMachineDatabase machineDatabase;
     private boolean saveVmStatusTimerQuit;
@@ -239,7 +239,8 @@ public class MachineController {
     }
 
     public String getMachineSaveDir() {
-        return LimboApplication.getMachineDir() + machineExecutor.getMachine().getName();
+        Machine m = machineExecutor.getMachine();
+        return LimboApplication.getMachineDir() + (m != null ? m.getName() : "default");
     }
 
     void changeRemovableDevice(MachineProperty property, String value) {
@@ -273,7 +274,8 @@ public class MachineController {
     }
 
     public boolean isPaused() {
-        return machineExecutor.getMachine().getPaused() == 1;
+        Machine m = machineExecutor.getMachine();
+        return m != null && m.getPaused() == 1;
     }
 
     public int getSdlRefreshRate(boolean idle) {
@@ -285,17 +287,16 @@ public class MachineController {
     }
 
     public String getMachineName() {
-        return machineExecutor.getMachine().getName();
+        Machine m = machineExecutor.getMachine();
+        return m != null ? m.getName() : "";
     }
 
     public boolean isVNCEnabled() {
-        return getMachineExecutor().getMachine().getEnableVNC() == 1;
+        Machine m = machineExecutor.getMachine();
+        return m != null && m.getEnableVNC() == 1;
     }
 
     String start() {
-        //TODO: figure out when the vm starts successfully and notify
-        // to unset the paused flag. For now we just wait a reasonable amount
-        // of time
         setPaused(0, 5000);
         return machineExecutor.start();
     }
@@ -307,9 +308,13 @@ public class MachineController {
                 try {
                     Thread.sleep(delay);
                 } catch (InterruptedException e) {
-                    e.printStackTrace();
+                    Thread.currentThread().interrupt();
+                    return;
                 }
-                machine.setPaused(value);
+                Machine m = machine;
+                if (m != null) {
+                    m.setPaused(value);
+                }
             }
         }).start();
     }

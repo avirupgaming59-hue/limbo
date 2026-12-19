@@ -49,7 +49,7 @@ public class FileInstaller {
         Log.d(TAG, "Installing files");
         File tmpDir = new File(LimboApplication.getBasefileDir());
         if (!tmpDir.exists()) {
-            if(tmpDir.mkdirs()) {
+            if (!tmpDir.mkdirs()) {
                 ToastUtils.toastShort(activity, activity.getString(R.string.CouldNotCreateBaseDir) + ": " + tmpDir.getPath());
                 return;
             }
@@ -57,8 +57,8 @@ public class FileInstaller {
 
         File tmpDir1 = new File(LimboApplication.getMachineDir());
         if (!tmpDir1.exists()) {
-            if(tmpDir.mkdirs()) {
-                ToastUtils.toastShort(activity, activity.getString(R.string.CouldNotCreateMachineDir) + ": " + tmpDir.getPath());
+            if (!tmpDir1.mkdirs()) {
+                ToastUtils.toastShort(activity, activity.getString(R.string.CouldNotCreateMachineDir) + ": " + tmpDir1.getPath());
             }
         }
 

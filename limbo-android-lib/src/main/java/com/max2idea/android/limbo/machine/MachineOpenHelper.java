@@ -242,8 +242,8 @@ public class MachineOpenHelper extends SQLiteOpenHelper implements IMachineDatab
         try {
             db.beginTransaction();
             db.update(MACHINE_TABLE_NAME, stateValues,
-                    MachineProperty.MACHINE_NAME.name() + "=\"" + machine.getName() + "\" ",
-                    null);
+                    MachineProperty.MACHINE_NAME.name() + "=?",
+                    new String[]{machine.getName()});
             db.setTransactionSuccessful();
         } catch (Exception e) {
             Log.w(TAG, "Error while Updating value: " + e.getMessage());
@@ -255,6 +255,9 @@ public class MachineOpenHelper extends SQLiteOpenHelper implements IMachineDatab
     }
 
     public Machine getMachine(String machine) {
+        if (machine == null) {
+            return null;
+        }
         String qry = "select "
                 + MachineProperty.MACHINE_NAME + " , " + MachineProperty.CPU + " , " + MachineProperty.MEMORY + " , " + MachineProperty.CDROM + " , " + MachineProperty.FDA
                 + " , " + MachineProperty.FDB + " , " + MachineProperty.HDA + " , " + MachineProperty.HDB + " , " + MachineProperty.HDC + " , " + MachineProperty.HDD + " , "
@@ -269,14 +272,14 @@ public class MachineOpenHelper extends SQLiteOpenHelper implements IMachineDatab
                 + MachineProperty.HDA_INTERFACE + ", " + MachineProperty.HDB_INTERFACE + ", " + MachineProperty.HDC_INTERFACE + ", " + MachineProperty.HDD_INTERFACE + ", "
                 + MachineProperty.CDROM_INTERFACE + " "
                 + " from " + MACHINE_TABLE_NAME
-                + " where " + MachineProperty.STATUS + " in ( " + Config.STATUS_CREATED + " , " + Config.STATUS_PAUSED + " "
-                + " ) " + " and " + MachineProperty.MACHINE_NAME + "=\"" + machine + "\"" + ";";
+                + " where " + MachineProperty.STATUS + " in ( " + Config.STATUS_CREATED + " , " + Config.STATUS_PAUSED + " ) "
+                + " and " + MachineProperty.MACHINE_NAME + "=? ;";
 
         Machine myMachine = null;
 
-        Cursor cur = db.rawQuery(qry, null);
-
-        cur.moveToFirst();
+        Cursor cur = db.rawQuery(qry, new String[]{machine});
+        try {
+            cur.moveToFirst();
         if (!cur.isAfterLast()) {
             String machinename = cur.getString(0);
             myMachine = new Machine(machinename, false);
@@ -324,7 +327,7 @@ public class MachineOpenHelper extends SQLiteOpenHelper implements IMachineDatab
             myMachine.setExtraParams(cur.getString(31));
             myMachine.setHostFwd(cur.getString(32));
             myMachine.setGuestFwd(cur.getString(33));
-            myMachine.setEnableVNC(cur.getString(34).equals("VNC") ? 1 : 0);
+            myMachine.setEnableVNC("VNC".equals(cur.getString(34)) ? 1 : 0);
             myMachine.setDisableTSC(cur.getInt(35));
             myMachine.setMouse(cur.getString(36));
             myMachine.setKeyboard(cur.getString(37));
@@ -336,7 +339,9 @@ public class MachineOpenHelper extends SQLiteOpenHelper implements IMachineDatab
             myMachine.setHddInterface(cur.getString(43));
             myMachine.setCdInterface(cur.getString(44));
         }
-        cur.close();
+        } finally {
+            cur.close();
+        }
 
         return myMachine;
     }
@@ -360,15 +365,20 @@ public class MachineOpenHelper extends SQLiteOpenHelper implements IMachineDatab
     }
 
     public boolean deleteMachine(Machine machine) {
+        if (machine == null) {
+            return false;
+        }
         int rowsAffected = 0;
         try {
-            rowsAffected = db.delete(MACHINE_TABLE_NAME, MachineProperty.MACHINE_NAME + "=\"" + machine.getName() + "\"", null);
+            rowsAffected = db.delete(MACHINE_TABLE_NAME,
+                    MachineProperty.MACHINE_NAME.name() + "=?",
+                    new String[]{machine.getName()});
         } catch (Exception e) {
             Log.w(TAG, "Error while deleting VM: " + e.getMessage());
             if (Config.debug)
                 e.printStackTrace();
         }
-        return rowsAffected>0;
+        return rowsAffected > 0;
     }
 
     String exportMachines() {
@@ -383,7 +393,7 @@ public class MachineOpenHelper extends SQLiteOpenHelper implements IMachineDatab
                 + MachineProperty.SHARED_FOLDER + " , " + MachineProperty.SHARED_FOLDER_MODE + " , " + MachineProperty.EXTRA_PARAMS + " , "
                 + MachineProperty.HOSTFWD + " , " + MachineProperty.GUESTFWD + " , " + MachineProperty.UI + ", " + MachineProperty.DISABLE_TSC + ", "
                 + MachineProperty.MOUSE + ", " + MachineProperty.KEYBOARD + ", " + MachineProperty.ENABLE_MTTCG + ", " + MachineProperty.ENABLE_KVM +", "
-                + MachineProperty.HDA_INTERFACE + ", " + MachineProperty.HDB_INTERFACE + ", " + MachineProperty.HDC_INTERFACE + ", " + MachineProperty.HDD_INTERFACE + " "
+                + MachineProperty.HDA_INTERFACE + ", " + MachineProperty.HDB_INTERFACE + ", " + MachineProperty.HDC_INTERFACE + ", " + MachineProperty.HDD_INTERFACE + ", "
                 + MachineProperty.CDROM_INTERFACE +" "
                 // Table
                 + " from " + MACHINE_TABLE_NAME + " order by 1; ";

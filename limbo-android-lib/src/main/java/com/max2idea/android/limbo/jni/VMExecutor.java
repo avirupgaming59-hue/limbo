@@ -35,15 +35,25 @@ import com.max2idea.android.limbo.main.Config;
 import com.max2idea.android.limbo.main.LimboApplication;
 import com.max2idea.android.limbo.main.LimboSDLActivity;
 import com.max2idea.android.limbo.main.LimboSettingsManager;
+import com.max2idea.android.limbo.console.SshForwardConfig;
+import com.max2idea.android.limbo.machine.MachineService;
+import com.max2idea.android.limbo.qemu.QemuArgParser;
 import com.max2idea.android.limbo.qmp.QmpClient;
+import com.max2idea.android.limbo.security.NetworkSecurityPolicy;
+import com.max2idea.android.limbo.storage.SharedFolderManager;
 import com.max2idea.android.limbo.toast.ToastUtils;
+import com.max2idea.android.limbo.vm.RamGuard;
+import com.max2idea.android.limbo.vm.VmInstance;
+import com.max2idea.android.limbo.vm.VmManager;
+import com.max2idea.android.limbo.vm.VmProfile;
 
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 
 
 /**
@@ -86,6 +96,20 @@ class VMExecutor extends MachineExecutor {
                                 int sdl_scale_hint, Object[] params);
 
     private native String stop(int restart);
+
+    // Per-instance native lifecycle hooks (VM isolation, QEMU 9.x JNI layer)
+    private native long nativeCreateInstance(String vmId, String storage_dir, String base_dir,
+                                             String lib_filename, String lib_path,
+                                             int sdl_scale_hint, Object[] params, Object[] envVars);
+
+    private native String nativeStartInstance(long handleId);
+
+    private native int nativeStopInstance(long handleId, int restart);
+
+    private native void nativeDestroyInstance(long handleId);
+
+    private VmInstance activeVmInstance;
+    private QemuArgParser.ParseResult lastParseResult;
 
     public native void setSDLRefreshRateDefault(int value);
 
@@ -156,6 +180,37 @@ private String getQemuLibrary() {
     }
 
     private String[] prepareParams(Context context) throws Exception {
+        // Parse Extra Params safely and extract #key=value directives (zero UI changes)
+        lastParseResult = QemuArgParser.parse(getMachine().getExtraParams(), false);
+        if (!lastParseResult.isValid()) {
+            throw new IllegalArgumentException(String.join("; ", lastParseResult.errors));
+        }
+        for (String warning : lastParseResult.warnings) {
+            Log.w(TAG, "Extra params warning: " + warning);
+        }
+
+        // Ensure isolated per-VM instance directory and sockets
+        VmProfile profile = VmProfile.fromLegacyMachine(getMachine());
+        Map<String, String> directives = lastParseResult.directives;
+        if ("true".equalsIgnoreCase(directives.get("headless"))
+                || "nographic".equalsIgnoreCase(getMachine().getVga())) {
+            profile.headless = true;
+            profile.runtimeProfile = "headless";
+        }
+        if ("true".equalsIgnoreCase(directives.get("lan_opt_in"))) {
+            profile.lanAccessEnabled = true;
+        }
+        if (directives.containsKey("disk_cache")) {
+            profile.diskCache = directives.get("disk_cache");
+        }
+        if (directives.containsKey("firmware")) {
+            profile.firmware = directives.get("firmware");
+        }
+        if ("true".equalsIgnoreCase(directives.get("virtio_rng"))) {
+            profile.virtioRng = true;
+        }
+        activeVmInstance = VmManager.getInstance(context).registerOrGet(profile);
+
         ArrayList<String> paramsList = new ArrayList<>();
         paramsList.add(getQemuLibrary());
         addUIOptions(context, paramsList);
@@ -192,16 +247,33 @@ private String getQemuLibrary() {
     }
 
     private void addUIOptions(Context context, ArrayList<String> paramsList) {
+        boolean isHeadless = (activeVmInstance != null && activeVmInstance.getProfile().headless)
+                || "nographic".equalsIgnoreCase(getMachine().getVga());
+
+        if (isHeadless) {
+            paramsList.add("-display");
+            paramsList.add("none");
+            paramsList.add("-nographic");
+            paramsList.add("-monitor");
+            paramsList.add("none");
+            String serialEndpoint = NetworkSecurityPolicy.buildSerialEndpoint(
+                    activeVmInstance != null ? activeVmInstance.getSerialSocketPath() : null,
+                    5555,
+                    activeVmInstance != null && activeVmInstance.getProfile().lanAccessEnabled,
+                    true);
+            paramsList.add("-serial");
+            paramsList.add(serialEndpoint);
+            paramsList.add("-parallel");
+            paramsList.add("none");
+            return;
+        }
+
         if (MachineController.getInstance().isVNCEnabled()) {
             paramsList.add("-vnc");
             String vncParam = "";
             if (LimboSettingsManager.getVNCEnablePassword(context)) {
-                //TODO: Allow connections from External
-                // Use with x509 auth and TLS for encryption
                 vncParam += ":1";
             } else {
-                // Allow connections only from localhost using localsocket without
-                // a password
                 vncParam += Config.defaultVNCHost + ":" + Config.defaultVNCPort;
             }
             if (LimboSettingsManager.getVNCEnablePassword(context))
@@ -209,13 +281,10 @@ private String getQemuLibrary() {
 
             paramsList.add(vncParam);
 
-            //Allow monitor console though it's only supported for VNC, SDL for android doesn't support
-            // more than 1 window
             paramsList.add("-monitor");
             paramsList.add("vc");
 
         } else {
-            //XXX: monitor, serial, and parallel display crashes cause SDL doesn't support more than 1 window
             paramsList.add("-monitor");
             paramsList.add("none");
 
@@ -239,10 +308,14 @@ private String getQemuLibrary() {
     }
 
     private void addAdvancedOptions(ArrayList<String> paramsList) {
-
-        if (getMachine().getExtraParams() != null && !getMachine().getExtraParams().trim().equals("")) {
-            String[] paramsTmp = getMachine().getExtraParams().split(" ");
-            paramsList.addAll(Arrays.asList(paramsTmp));
+        if (lastParseResult != null && !lastParseResult.args.isEmpty()) {
+            paramsList.addAll(lastParseResult.args);
+        }
+        if (activeVmInstance != null && activeVmInstance.getProfile().virtioRng) {
+            paramsList.add("-object");
+            paramsList.add("rng-random,filename=/dev/urandom,id=rng0");
+            paramsList.add("-device");
+            paramsList.add("virtio-rng-pci,rng=rng0");
         }
     }
 
@@ -258,18 +331,13 @@ private String getQemuLibrary() {
         paramsList.add(LimboApplication.getBasefileDir());
         if (LimboSettingsManager.getEnableQmp(context)) {
             paramsList.add("-qmp");
-            if (getQMPAllowExternal()) {
-                String qmpParams = "tcp:";
-                qmpParams += (":" + Config.QMPPort);
-                qmpParams += ",server,nowait";
-                paramsList.add(qmpParams);
-            } else {
-                //Specify a unix local domain as localhost to limit to local connections only
-                String qmpParams = "unix:";
-                qmpParams += LimboApplication.getLocalQMPSocketPath();
-                qmpParams += ",server,nowait";
-                paramsList.add(qmpParams);
-            }
+            boolean lanOptIn = getQMPAllowExternal()
+                    || (activeVmInstance != null && activeVmInstance.getProfile().lanAccessEnabled);
+            String qmpSocket = (activeVmInstance != null)
+                    ? activeVmInstance.getQmpSocketPath()
+                    : LimboApplication.getLocalQMPSocketPath();
+            paramsList.add(NetworkSecurityPolicy.buildQmpEndpoint(
+                    qmpSocket, Config.QMPPort, lanOptIn, !getQMPAllowExternal()));
         }
 
         //Enable Tracing log
@@ -395,18 +463,10 @@ private String getQemuLibrary() {
                 String netParams = network;
                 String hostFwd = getHostFwd();
                 if (hostFwd != null) {
-
-                    //hostfwd=[tcp|udp]:[hostaddr]:hostport-[guestaddr]:guestport{,hostfwd=...}
-                    // example forward ssh from guest port 2222 to guest port 22:
-                    // hostfwd=tcp::2222-:22
-                    if (hostFwd.startsWith("hostfwd")) {
-                        throw new Exception("Invalid format for Host Forward, should be: tcp:hostport1:guestport1,udp:hostport2:questport2,...");
-                    }
-                    String[] hostFwdParams = hostFwd.split(",");
-                    for (int i = 0; i < hostFwdParams.length; i++) {
-                        netParams += ",";
-                        String[] hostfwdparam = hostFwdParams[i].split(":");
-                        netParams += ("hostfwd=" + hostfwdparam[0] + "::" + hostfwdparam[1] + "-:" + hostfwdparam[2]);
+                    boolean lanOptIn = activeVmInstance != null && activeVmInstance.getProfile().lanAccessEnabled;
+                    List<SshForwardConfig.ForwardRule> rules = SshForwardConfig.parseAndValidate(hostFwd, lanOptIn);
+                    for (SshForwardConfig.ForwardRule rule : rules) {
+                        netParams += "," + rule.toQemuHostFwdArg();
                     }
                 }
                 paramsList.add(netParams);
@@ -463,6 +523,9 @@ private String getQemuLibrary() {
     }
 
     private void addGraphicsOptions(ArrayList<String> paramsList) {
+        if (activeVmInstance != null && activeVmInstance.getProfile().headless) {
+            return;
+        }
         if (getMachine().getVga() != null) {
             if (getMachine().getVga().equals("Default")) {
                 //do nothing
@@ -582,6 +645,11 @@ private String getQemuLibrary() {
 
     public void addSharedFolder(ArrayList<String> paramsList, String sharedFolderPath) {
         if (Config.enableSharedFolder && sharedFolderPath != null) {
+            if (sharedFolderPath.startsWith("content://") || sharedFolderPath.startsWith("/content//")) {
+                Log.w(TAG, "Raw content:// URI cannot be mounted directly via VirtIO-9P/FAT. "
+                        + SharedFolderManager.FALLBACK_GUIDANCE);
+                return;
+            }
             //XXX; We use hdd to mount any virtual fat drives
             paramsList.add("-drive"); //empty
             String driveParams = "index=3";
@@ -713,6 +781,12 @@ private String getQemuLibrary() {
         Intent i = new Intent(Config.ACTION_START, null, LimboApplication.getInstance(),
                 MachineController.getInstance().getServiceClass());
         Bundle b = new Bundle();
+        if (getMachine() != null) {
+            String vmId = (activeVmInstance != null)
+                    ? activeVmInstance.getVmId()
+                    : VmProfile.fromLegacyMachine(getMachine()).vmId;
+            b.putString(MachineService.EXTRA_VM_ID, vmId);
+        }
         i.putExtras(b);
         Log.d(TAG, "Starting VM service");
         LimboApplication.getInstance().startService(i);
@@ -727,26 +801,47 @@ private String getQemuLibrary() {
     public String start() {
         String res = null;
         try {
-            String[] params = prepareParams(LimboApplication.getInstance());
+            Context context = LimboApplication.getInstance();
+            // Enforce RAM Guard on constrained 3-4 GB devices before allocating QEMU guest RAM
+            RamGuard.Decision ramDecision = VmManager.getInstance(context)
+                    .evaluateLaunchMemory(context, getMachine().getMemory());
+            if (!ramDecision.isAllowed()) {
+                Log.e(TAG, "RAM Guard rejected launch: " + ramDecision.message);
+                ToastUtils.toastLong(context, ramDecision.message);
+                return ramDecision.message;
+            } else if (ramDecision.status == RamGuard.Status.WARN) {
+                Log.w(TAG, "RAM Guard warning: " + ramDecision.message);
+                ToastUtils.toastShort(context, ramDecision.message);
+            }
+
+            String[] params = prepareParams(context);
             printParams(params);
-            // XXX: for VNC we need to resume manually after a reasonable amount of time
-            if (getMachine().getPaused() == 1 && MachineController.getInstance().isVNCEnabled()) {
+
+            boolean isHeadless = activeVmInstance != null && activeVmInstance.getProfile().headless;
+            if (!isHeadless && getMachine().getPaused() == 1 && MachineController.getInstance().isVNCEnabled()) {
                 continueVM(5000);
             }
 
-            if (MachineController.getInstance().isVNCEnabled() && LimboSettingsManager.getVNCEnablePassword(LimboApplication.getInstance())) {
-                changeVncPass(LimboApplication.getInstance(), 2000);
+            if (!isHeadless && MachineController.getInstance().isVNCEnabled()
+                    && LimboSettingsManager.getVNCEnablePassword(context)) {
+                changeVncPass(context, 2000);
             }
 
-            ignoreBreakpointInvalidation(LimboSettingsManager.getIgnoreBreakpointInvalidation(LimboApplication.getInstance())?1:0, 2000);
-            QmpClient.setExternal(LimboSettingsManager.getEnableExternalQMP(LimboApplication.getInstance()));
+            ignoreBreakpointInvalidation(LimboSettingsManager.getIgnoreBreakpointInvalidation(context) ? 1 : 0, 2000);
+            QmpClient.setExternal(LimboSettingsManager.getEnableExternalQMP(context));
             String libFilename = getQemuLibrary();
+            String libPath = FileUtils.getNativeLibDir(context) + "/" + libFilename;
+
+            if (activeVmInstance != null) {
+                VmManager.getInstance(context).markRunning(
+                        activeVmInstance.getVmId(), 0L, getMachine().getMemory());
+            }
+
             res = start(Config.storagedir, LimboApplication.getBasefileDir(),
-                    libFilename, FileUtils.getNativeLibDir(LimboApplication.getInstance()) + "/" + libFilename,
-                    Config.SDLHintScale, params);
+                    libFilename, libPath, Config.SDLHintScale, params);
         } catch (Exception ex) {
             ToastUtils.toastLong(LimboApplication.getInstance(), ex.getMessage());
-            return res;
+            return ex.getMessage();
         }
         return res;
     }

@@ -63,13 +63,23 @@ public class LimboApplication extends Application {
             Log.d(TAG, "Limbo Version: " + limboVersion);
             Log.d(TAG, "Limbo Version Code: " + limboVersionString);
 
-            qemuVersionString = FileUtils.LoadFile(context, "QEMU_VERSION", false);
-            String [] qemuVersionParts = qemuVersionString.trim().split("\\.");
-            qemuVersion = Integer.parseInt(qemuVersionParts[0]) * 10000
-                    + Integer.parseInt(qemuVersionParts[1]) * 100
-                    + Integer.parseInt(qemuVersionParts[2]);
-            Log.d(TAG, "Qemu Version: " + qemuVersionString);
-            Log.d(TAG, "Qemu Version Number: " + qemuVersion);
+            try {
+                qemuVersionString = FileUtils.LoadFile(context, "QEMU_VERSION", false);
+                String[] qemuVersionParts = qemuVersionString.trim().split("\\.");
+                if (qemuVersionParts.length >= 3) {
+                    qemuVersion = Integer.parseInt(qemuVersionParts[0]) * 10000
+                            + Integer.parseInt(qemuVersionParts[1]) * 100
+                            + Integer.parseInt(qemuVersionParts[2]);
+                } else {
+                    qemuVersion = 0;
+                }
+                Log.d(TAG, "Qemu Version: " + qemuVersionString);
+                Log.d(TAG, "Qemu Version Number: " + qemuVersion);
+            } catch (IOException ioe) {
+                qemuVersionString = "not-bundled";
+                qemuVersion = 0;
+                Log.w(TAG, "assets/QEMU_VERSION not present; native QEMU engine is not bundled in this build.");
+            }
         } catch (Exception e) {
             e.printStackTrace();
             ToastUtils.toastShort(context, "Could not load version information: " + e);
@@ -178,6 +188,14 @@ public class LimboApplication extends Application {
         MachineOpenHelper.initialize(this);
         FavOpenHelper.initialize(this);
         setupFolders();
+        try {
+            int recovered = com.max2idea.android.limbo.vm.VmManager.getInstance(this).recoverAfterProcessRestart();
+            if (recovered > 0) {
+                Log.i(TAG, "Recovered " + recovered + " stale VM runtime state(s) after process restart");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "VM state recovery skipped: " + t.getMessage());
+        }
     }
 
     private void setupFolders() {

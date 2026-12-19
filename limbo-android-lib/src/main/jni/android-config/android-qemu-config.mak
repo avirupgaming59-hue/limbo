@@ -7,6 +7,10 @@ ifeq ($(USE_QEMU_VERSION),2.9.1)
 include $(QEMU_CONFIG_DIR)/android-qemu-config-2.9.1.mak
 else ifeq ($(USE_QEMU_VERSION),5.1.0)
 include $(QEMU_CONFIG_DIR)/android-qemu-config-5.1.0.mak
+else ifeq ($(USE_QEMU_VERSION),9.1.2)
+include $(QEMU_CONFIG_DIR)/android-qemu-config-9.1.2.mak
+else ifeq ($(USE_QEMU_VERSION),10.0.0)
+include $(QEMU_CONFIG_DIR)/android-qemu-config-10.0.0.mak
 else
 $(error Unsupported QEMU version = $(USE_QEMU_VERSION))
 endif

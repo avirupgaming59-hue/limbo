@@ -145,7 +145,10 @@ public class FileUtils {
             Uri uri = Uri.parse(filePath);
             String mode = "rw";
             ParcelFileDescriptor pfd = LimboApplication.getInstance().getContentResolver().openFileDescriptor(uri, mode);
-            return new FileInputStream(pfd.getFileDescriptor());
+            if (pfd == null) {
+                throw new FileNotFoundException("Could not open content URI: " + filePath);
+            }
+            return new ParcelFileDescriptor.AutoCloseInputStream(pfd);
         } else {
             return new FileInputStream(filePath);
         }
@@ -155,8 +158,9 @@ public class FileUtils {
         if (filePath.startsWith("content://")) {
             Uri uri = Uri.parse(filePath);
             String mode = "rw";
-            ParcelFileDescriptor pfd = LimboApplication.getInstance().getContentResolver().openFileDescriptor(uri, mode);
-            pfd.close();
+            try (ParcelFileDescriptor pfd = LimboApplication.getInstance().getContentResolver().openFileDescriptor(uri, mode)) {
+                // Closed via try-with-resources
+            }
         }
     }
 
@@ -165,20 +169,21 @@ public class FileUtils {
         if (!file.exists())
             return "";
         StringBuilder builder = new StringBuilder("");
-        try {
-            FileInputStream stream = new FileInputStream(file);
+        try (FileInputStream stream = new FileInputStream(file)) {
             byte[] buff = new byte[32768];
-            int bytesRead = 0;
+            int bytesRead;
             while ((bytesRead = stream.read(buff, 0, buff.length)) > 0) {
-                //FIXME: log file can be too large appending might fail with out of memory
+                // Bound memory if log file grows large
+                if (builder.length() > 1024 * 1024) {
+                    break;
+                }
                 builder.append(new String(buff, 0, bytesRead));
             }
         } catch (Exception e) {
             e.printStackTrace();
         }
 
-        String contents = builder.toString();
-        return contents;
+        return builder.toString();
     }
 
     public static boolean fileValid(String path) {
@@ -337,8 +342,8 @@ public class FileUtils {
                         }
                     }
                     logFile.createNewFile();
-                    Runtime.getRuntime().exec("logcat -c");
-                    Process process = Runtime.getRuntime().exec("logcat v main");
+                    Runtime.getRuntime().exec(new String[]{"logcat", "-c"});
+                    Process process = Runtime.getRuntime().exec(new String[]{"logcat", "-v", "main"});
                     os = new FileOutputStream(logFile);
                     BufferedReader bufferedReader = new BufferedReader(new InputStreamReader(process.getInputStream()));
 
@@ -385,17 +390,16 @@ public class FileUtils {
             iS = context.getResources().getAssets().open(fileName);
         }
 
-        ByteArrayOutputStream oS = new ByteArrayOutputStream();
-        byte[] buffer = new byte[iS.available()];
-        int bytesRead = 0;
-        while ((bytesRead = iS.read(buffer)) > 0) {
-            oS.write(buffer);
+        try (ByteArrayOutputStream oS = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int bytesRead;
+            while ((bytesRead = iS.read(buffer)) != -1) {
+                oS.write(buffer, 0, bytesRead);
+            }
+            return oS.toString("UTF-8");
+        } finally {
+            iS.close();
         }
-        oS.close();
-        iS.close();
-
-        // return the output stream as a String
-        return oS.toString();
     }
 
     public static String getExtensionFromFilename(String fileName) {
@@ -538,6 +542,8 @@ public class FileUtils {
             return null;
 
         Uri uri = data.getData();
+        if (uri == null)
+            return null;
         DocumentFile pickedFile = DocumentFile.fromSingleUri(activity, uri);
         String file = uri.toString();
         if (!file.contains("com.android.externalstorage.documents")) {

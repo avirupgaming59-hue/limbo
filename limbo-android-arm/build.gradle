@@ -1,23 +1,50 @@
 apply plugin: 'com.android.application'
 
 android {
-    compileSdkVersion 29
-    buildToolsVersion "29.0.3"
+    namespace 'com.limbo.emu.main.arm'
+    compileSdk 36
 
     defaultConfig {
         applicationId "com.limbo.emu.main.arm"
-        minSdkVersion 21
-        targetSdkVersion 29
-        ndk { abiFilters "armeabi-v7a","arm64-v8a", "x86", "x86_64" }
+        minSdk 24
+        targetSdk 36
+        versionCode 60001
+        versionName "6.0.1-arm-qemu9"
+        ndk { abiFilters "arm64-v8a", "armeabi-v7a", "x86", "x86_64" }
+    }
+
+    signingConfigs {
+        debugConfig {
+            storeFile file("${rootDir}/debug.keystore")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.txt'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.txt'
+        }
+        debug {
+            signingConfig signingConfigs.debugConfig
+            jniDebuggable true
         }
     }
-    lintOptions {
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    lint {
         abortOnError false
         disable 'MissingTranslation'
     }
@@ -31,8 +58,6 @@ android {
 
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
-
-    implementation 'androidx.appcompat:appcompat:1.1.0'
-
+    implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation project(':limbo-android-lib')
 }
