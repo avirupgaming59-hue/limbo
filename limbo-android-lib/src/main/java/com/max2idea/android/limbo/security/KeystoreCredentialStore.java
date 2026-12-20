@@ -72,8 +72,9 @@ public class KeystoreCredentialStore {
         }
         byte[] iv = null;
         byte[] ciphertext = null;
-        String safeVmId = PathSecurity.sanitizeVmId(vmId);
+        String safeVmId = "unknown";
         try {
+            safeVmId = PathSecurity.sanitizeVmId(vmId);
             SecretKey key = getOrCreateKey();
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.ENCRYPT_MODE, key);
