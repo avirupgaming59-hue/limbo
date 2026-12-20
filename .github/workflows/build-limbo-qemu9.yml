@@ -52,7 +52,23 @@ jobs:
           echo "UI/resource/SDL Android Java files are unchanged by this branch."
 
       - name: Validate native build script syntax
-        run: bash -n limbo-android-lib/src/main/jni/scripts/build_qemu_android.sh
+        run: |
+          bash -n limbo-android-lib/src/main/jni/scripts/build_qemu_android.sh
+          bash -n limbo-android-lib/src/main/jni/scripts/verify_qemu_jni_abi.sh
+
+      - name: Verify pinned QEMU 9.1.2 Meson patch applies cleanly
+        shell: bash
+        run: |
+          set -euo pipefail
+          patch_dir="$(mktemp -d)"
+          trap 'rm -rf "${patch_dir}"' EXIT
+          for source_file in meson_options.txt meson.build; do
+            curl --fail --location --retry 2 \
+              "https://raw.githubusercontent.com/qemu/qemu/v9.1.2/${source_file}" \
+              --output "${patch_dir}/${source_file}"
+          done
+          patch --dry-run --directory "${patch_dir}" --strip=1 \
+            < limbo-android-lib/src/main/jni/patches/qemu-9.1.2-limbo-shared-library.patch
 
       - name: Verify QEMU 9.1.2 JNI ABI contract
         run: bash limbo-android-lib/src/main/jni/scripts/verify_qemu_jni_abi.sh
