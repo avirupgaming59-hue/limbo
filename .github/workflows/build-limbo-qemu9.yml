@@ -25,10 +25,9 @@ concurrency:
   group: limbo-qemu-arm64
   cancel-in-progress: true
 
-timeout-minutes: 60
-
 jobs:
   verify-ui-and-jvm-tests:
+    timeout-minutes: 20
     name: Verify UI Integrity & JVM Unit Tests
     runs-on: ubuntu-24.04
     steps:
@@ -66,6 +65,7 @@ jobs:
             artifacts/res_hashes.sha256
 
   build-native-qemu:
+    timeout-minutes: 60
     name: Build Native QEMU (${{ inputs.qemu_version || '9.1.2' }})
     runs-on: ubuntu-24.04
     needs: verify-ui-and-jvm-tests
@@ -127,4 +127,4 @@ jobs:
           path: |
             limbo-android-*/build/outputs/apk/**/*.apk
             artifacts/SHA256SUMS
-            build/qemu-android/toolchain-manifest.txt
+            limbo-android-lib/src/main/jni/build-qemu-arm64-v8a/out/toolchain-manifest.txt
