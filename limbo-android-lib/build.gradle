@@ -10,6 +10,14 @@ android {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    sourceSets {
+        main {
+            // Populated by build_qemu_android.sh before the later APK phase.
+            // Keep generated native binaries out of Git/source directories.
+            jniLibs.srcDirs += file("src/main/jni/build-qemu-arm64-v8a/out/jniLibs")
+        }
+    }
+
     buildFeatures {
         buildConfig true
     }
