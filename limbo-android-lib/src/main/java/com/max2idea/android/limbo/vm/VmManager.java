@@ -6,6 +6,7 @@ package com.max2idea.android.limbo.vm;
 import android.content.Context;
 
 import com.max2idea.android.limbo.console.SshForwardConfig;
+import com.max2idea.android.limbo.security.KeystoreCredentialStore;
 import com.max2idea.android.limbo.security.PathSecurity;
 import com.max2idea.android.limbo.storage.StorageManager;
 
@@ -28,11 +29,22 @@ public class VmManager {
     private final VmLifecycleManager lifecycleManager = new VmLifecycleManager();
     private final File vmsBaseDir;
     private final VmProfileStore profileStore;
+    private final KeystoreCredentialStore credentialStore;
     private volatile long ramSafetyMarginMB = RamGuard.DEFAULT_SAFETY_MARGIN_MB;
 
     public VmManager(File vmsBaseDir) {
+        this(vmsBaseDir, null);
+    }
+
+    public VmManager(File vmsBaseDir, Context context) {
+        if (vmsBaseDir == null) {
+            throw new IllegalArgumentException("VM base directory must not be null");
+        }
         this.vmsBaseDir = vmsBaseDir;
         this.profileStore = new VmProfileStore(vmsBaseDir);
+        this.credentialStore = context != null
+                ? new KeystoreCredentialStore(context.getApplicationContext())
+                : null;
     }
 
     public static VmManager getInstance(Context context) {
@@ -40,7 +52,7 @@ public class VmManager {
             synchronized (VmManager.class) {
                 if (sInstance == null) {
                     File baseDir = StorageManager.getPrimaryVmsDir(context);
-                    sInstance = new VmManager(baseDir);
+                    sInstance = new VmManager(baseDir, context);
                 }
             }
         }
@@ -57,6 +69,28 @@ public class VmManager {
 
     public VmLifecycleManager getLifecycleManager() {
         return lifecycleManager;
+    }
+
+    /**
+     * Stores an SSH credential encrypted with an AndroidKeyStore-managed AES-GCM key.
+     * Credentials are scoped to the sanitized VM identifier and are never written to VM JSON.
+     */
+    public boolean saveSshCredential(String vmId, String secretValue) {
+        return credentialStore != null && credentialStore.saveSshCredential(vmId, secretValue);
+    }
+
+    /** Returns the decrypted SSH credential for the requested VM, or null when unavailable. */
+    public String getSshCredential(String vmId) {
+        return credentialStore != null ? credentialStore.getSshCredential(vmId) : null;
+    }
+
+    /** Deletes only the selected VM's encrypted SSH credential. */
+    public boolean deleteSshCredential(String vmId) {
+        return credentialStore != null && credentialStore.deleteSshCredential(vmId);
+    }
+
+    public boolean isSshCredentialStoreAvailable() {
+        return credentialStore != null;
     }
 
     public void setRamSafetyMarginMB(long safetyMarginMB) {
