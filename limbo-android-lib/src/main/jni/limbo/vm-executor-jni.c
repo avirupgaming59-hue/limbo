@@ -386,8 +386,9 @@ JNIEXPORT jstring JNICALL Java_com_max2idea_android_limbo_jni_VMExecutor_nativeS
     /* QEMU 9.x / 5.x lifecycle API: qemu_init -> qemu_main_loop -> qemu_cleanup */
     typedef void (*qemu_init_t)(int argc, char **argv);
     typedef void (*qemu_init_legacy_t)(int argc, char **argv, char **envp);
-    typedef void (*qemu_main_loop_t)(void);
-    typedef void (*qemu_cleanup_t)(void);
+    typedef int (*qemu_main_loop_t)(void);
+    typedef void (*qemu_cleanup_t)(int status);
+    typedef int (*qemu_legacy_main_t)(int argc, char **argv, char **envp);
 
     dlerror();
     void *qemu_init_sym = dlsym(dl_handle, "qemu_init");
@@ -403,14 +404,20 @@ JNIEXPORT jstring JNICALL Java_com_max2idea_android_limbo_jni_VMExecutor_nativeS
 #else
             ((qemu_init_legacy_t) qemu_init_sym)((int) argc, argv, NULL);
 #endif
-            qemu_main_loop();
-            qemu_cleanup();
-            snprintf(res_msg, sizeof(res_msg), "VM shutdown");
+            /* QEMU 9.1.2 declares int qemu_main_loop(void) and
+             * void qemu_cleanup(int status). Keep both ABI signatures exact. */
+            int qemu_status = qemu_main_loop();
+            qemu_cleanup(qemu_status);
+            if (qemu_status == EXIT_SUCCESS) {
+                snprintf(res_msg, sizeof(res_msg), "VM shutdown");
+            } else {
+                snprintf(res_msg, sizeof(res_msg), "VM shutdown with exit status %d", qemu_status);
+            }
         }
     } else {
-        qemu_init_legacy_t legacy_main = (qemu_init_legacy_t) dlsym(dl_handle, "main");
+        qemu_legacy_main_t legacy_main = (qemu_legacy_main_t) dlsym(dl_handle, "main");
         if (legacy_main != NULL) {
-            legacy_main((int) argc, argv, NULL);
+            (void) legacy_main((int) argc, argv, NULL);
             snprintf(res_msg, sizeof(res_msg), "VM shutdown");
         } else {
             snprintf(res_msg, sizeof(res_msg), "Cannot find qemu_init or main symbol");
