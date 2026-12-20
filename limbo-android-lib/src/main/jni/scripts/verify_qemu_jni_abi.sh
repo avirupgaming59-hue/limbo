@@ -50,7 +50,7 @@ done
 # the later APK phase without renaming a standalone executable.
 require_contains "${QEMU_PATCH}" "option('limbo_android_shared'"
 require_contains "${QEMU_PATCH}" "shared_library(exe_name, [],"
-require_contains "${QEMU_BUILD}" 'meson configure "${WORK_DIR}/qemu-build" -Dlimbo_android_shared=true'
+require_contains "${QEMU_BUILD}" 'meson configure "${WORK_DIR}/qemu-build" -Dlimbo_android_shared=true -Db_staticpic=true'
 require_contains "${QEMU_BUILD}" '"--disable-pie"'
 require_contains "${QEMU_BUILD}" 'libqemu-system-aarch64.so'
 require_contains "${QEMU_BUILD}" '--verify "${QEMU_SIGNATURE}" "${TARBALL}"'
