@@ -54,20 +54,55 @@ jobs:
       - name: Validate native build script syntax
         run: bash -n limbo-android-lib/src/main/jni/scripts/build_qemu_android.sh
 
+      - name: Verify QEMU 9.1.2 JNI ABI contract
+        run: bash limbo-android-lib/src/main/jni/scripts/verify_qemu_jni_abi.sh
+
       - name: Run JVM tests and compile Android library Java sources
         run: |
           gradle --no-daemon \
             :limbo-android-lib:testDebugUnitTest \
             :limbo-android-lib:compileDebugJavaWithJavac
 
-      - name: Record read-only resource checksums
+      - name: Record read-only resource and source provenance
+        if: always()
         shell: bash
+        env:
+          VERIFICATION_NOTE: ${{ inputs.verification_note }}
         run: |
           set -euo pipefail
           mkdir -p artifacts
           find limbo-android-*/src/main/res -type f -print0 \
             | sort -z \
             | xargs -0 -r sha256sum > artifacts/res_hashes.sha256
+
+          sha256sum \
+            .github/workflows/build-limbo-qemu9.yml \
+            limbo-android-lib/src/main/jni/limbo/vm-executor-jni.c \
+            limbo-android-lib/src/main/jni/limbo/vm-executor-jni.h \
+            limbo-android-lib/src/main/jni/scripts/build_qemu_android.sh \
+            limbo-android-lib/src/main/jni/scripts/verify_qemu_jni_abi.sh \
+            limbo-android-lib/src/main/java/com/max2idea/android/limbo/jni/VMExecutor.java \
+            limbo-android-lib/src/main/java/com/max2idea/android/limbo/security/KeystoreCredentialStore.java \
+            limbo-android-lib/src/main/java/com/max2idea/android/limbo/vm/VmManager.java \
+            limbo-android-lib/src/main/java/com/max2idea/android/limbo/vm/VmInstance.java \
+            limbo-android-lib/src/main/java/com/max2idea/android/limbo/vm/VmRuntimeController.java \
+            limbo-android-lib/src/main/java/com/max2idea/android/limbo/vm/VmRuntimePresets.java \
+            > artifacts/source_sha256sums.txt
+
+          {
+            echo "repository=${GITHUB_REPOSITORY}"
+            echo "commit=${GITHUB_SHA}"
+            echo "ref=${GITHUB_REF}"
+            echo "workflow=${GITHUB_WORKFLOW}"
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "run_attempt=${GITHUB_RUN_ATTEMPT}"
+            echo "qemu_version=9.1.2"
+            echo "java_version=21"
+            echo "gradle_version=9.3.1"
+            echo "apk_build=not_requested_by_phase3"
+            echo "qemu_native_runtime_build=not_performed_by_verification_workflow"
+            echo "verification_note=${VERIFICATION_NOTE}"
+          } > artifacts/BUILD_INFO.txt
 
       - name: Upload backend verification reports
         if: always()
@@ -79,3 +114,5 @@ jobs:
             limbo-android-lib/build/reports/tests/testDebugUnitTest/
             limbo-android-lib/build/test-results/testDebugUnitTest/
             artifacts/res_hashes.sha256
+            artifacts/source_sha256sums.txt
+            artifacts/BUILD_INFO.txt
