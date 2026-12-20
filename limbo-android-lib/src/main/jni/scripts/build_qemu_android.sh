@@ -7,6 +7,10 @@
 set -euo pipefail
 
 QEMU_VERSION="${QEMU_VERSION:-9.1.2}"
+if [[ "${QEMU_VERSION}" != "9.1.2" ]]; then
+    echo "ERROR: This integration branch is pinned to official QEMU 9.1.2." >&2
+    exit 1
+fi
 QEMU_URL="https://download.qemu.org/qemu-${QEMU_VERSION}.tar.xz"
 # Set QEMU_SHA256 from official release digest before running in CI (fail-closed if empty when STRICT_CHECKSUM=1).
 QEMU_SHA256="${QEMU_SHA256:-}"
@@ -15,7 +19,8 @@ STRICT_CHECKSUM="${STRICT_CHECKSUM:-1}"
 BUILD_HOST="${BUILD_HOST:-arm64-v8a}"
 BUILD_GUEST="${BUILD_GUEST:-aarch64-softmmu}"
 API_LEVEL="${API_LEVEL:-24}"
-USE_HEADLESS="${USE_HEADLESS:-true}"
+USE_HEADLESS="${USE_HEADLESS:-false}"
+USE_SDL="${USE_SDL:-true}"
 USE_VIRTFS="${USE_VIRTFS:-true}"
 BUILD_THREADS="${BUILD_THREADS:-$(nproc 2>/dev/null || echo 4)}"
 
@@ -32,7 +37,7 @@ if [[ -z "${ANDROID_NDK_HOME}" || ! -d "${ANDROID_NDK_HOME}" ]]; then
     exit 1
 fi
 
-for tool in curl tar meson ninja cmake python3 sha256sum; do
+for tool in curl tar meson ninja cmake python3 sha256sum pkg-config; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
         echo "ERROR: Missing required host build tool: ${tool}" >&2
         exit 1
@@ -70,9 +75,11 @@ CXX="${NDK_TOOLCHAIN}/bin/${TARGET_TRIPLE}${API_LEVEL}-clang++"
 AR="${NDK_TOOLCHAIN}/bin/llvm-ar"
 STRIP="${NDK_TOOLCHAIN}/bin/llvm-strip"
 SYSROOT="${NDK_TOOLCHAIN}/sysroot"
+HOST_CC="$(command -v cc)"
+export AR STRIP
 
-if [[ ! -x "${CC}" ]]; then
-    echo "ERROR: NDK compiler not found at ${CC}" >&2
+if [[ ! -x "${CC}" || ! -x "${CXX}" ]]; then
+    echo "ERROR: Android NDK C/C++ compiler missing (CC=${CC}, CXX=${CXX})." >&2
     exit 1
 fi
 
@@ -103,35 +110,13 @@ if [[ ! -d "${QEMU_SRC}" ]]; then
     tar -xJf "${TARBALL}" -C "${SRC_DIR}"
 fi
 
-# Generate Meson cross-file for Android NDK
-CROSS_FILE="${WORK_DIR}/android-${BUILD_HOST}.cross"
-cat > "${CROSS_FILE}" <<EOF
-[binaries]
-c = '${CC}'
-cpp = '${CXX}'
-ar = '${AR}'
-strip = '${STRIP}'
-pkgconfig = 'pkg-config'
-
-[properties]
-sys_root = '${SYSROOT}'
-needs_exe_wrapper = true
-
-[built-in options]
-c_args = ['--sysroot=${SYSROOT}', '-O2', '-D__ANDROID__', '-D__LIMBO__', '-DANDROID_API=${API_LEVEL}', '-fstack-protector-strong']
-c_link_args = ['--sysroot=${SYSROOT}', '-Wl,-z,relro', '-Wl,-z,now', '-Wl,-z,noexecstack', '-llog', '-ldl', '-pthread']
-cpp_args = ['--sysroot=${SYSROOT}', '-O2', '-D__ANDROID__', '-D__LIMBO__']
-cpp_link_args = ['--sysroot=${SYSROOT}', '-Wl,-z,relro', '-Wl,-z,now', '-Wl,-z,noexecstack', '-llog', '-ldl', '-pthread']
-
-[host_machine]
-system = 'android'
-cpu_family = '${MESON_CPU_FAMILY}'
-cpu = '${MESON_CPU}'
-endian = 'little'
-EOF
-
 QEMU_FLAGS=(
-    "--cross-prefix=${NDK_TOOLCHAIN}/bin/${TARGET_TRIPLE}-"
+    # A blank cross-prefix marks this as a cross build without asking for
+    # non-existent NDK gcc/g++ binaries; explicit Clang wrappers are passed below.
+    "--cross-prefix="
+    "--cc=${CC}"
+    "--cxx=${CXX}"
+    "--host-cc=${HOST_CC}"
     "--target-list=${BUILD_GUEST}"
     "--enable-tcg"
     "--disable-kvm"
@@ -173,7 +158,8 @@ QEMU_FLAGS=(
     "--enable-tools"
     "--with-coroutine=sigaltstack"
     "--meson=meson"
-    "--extra-cflags=${EXTRA_ARCH_FLAGS} -D__ANDROID__ -D__LIMBO__"
+    "--extra-cflags=${EXTRA_ARCH_FLAGS} -D__ANDROID__ -D__LIMBO__ -DANDROID_API=${API_LEVEL}"
+    "--extra-cxxflags=${EXTRA_ARCH_FLAGS} -D__ANDROID__ -D__LIMBO__ -DANDROID_API=${API_LEVEL}"
 )
 
 if [[ "${USE_VIRTFS}" == "true" ]]; then
@@ -185,7 +171,20 @@ fi
 if [[ "${USE_HEADLESS}" == "true" ]]; then
     QEMU_FLAGS+=("--disable-sdl" "--disable-sdl-image" "--disable-vnc" "--audio-drv-list=")
 else
-    QEMU_FLAGS+=("--enable-vnc" "--disable-vnc-jpeg" "--disable-vnc-sasl")
+    if [[ "${USE_SDL}" != "true" ]]; then
+        echo "ERROR: GUI mode must keep SDL enabled. Set USE_SDL=true or explicitly select USE_HEADLESS=true." >&2
+        exit 1
+    fi
+    if [[ -z "${PKG_CONFIG_LIBDIR:-}" ]]; then
+        echo "ERROR: SDL GUI mode requires PKG_CONFIG_LIBDIR pointing to Android-ABI SDL2 .pc files." >&2
+        exit 1
+    fi
+    export PKG_CONFIG_SYSROOT_DIR="${PKG_CONFIG_SYSROOT_DIR:-${SYSROOT}}"
+    if ! pkg-config --exists sdl2; then
+        echo "ERROR: Android-target SDL2 was not found through pkg-config; refusing to silently build without SDL." >&2
+        exit 1
+    fi
+    QEMU_FLAGS+=("--enable-sdl" "--enable-vnc" "--disable-vnc-jpeg" "--disable-vnc-sasl")
 fi
 
 echo "[3/5] Configuring QEMU ${QEMU_VERSION} for ${BUILD_HOST} (${BUILD_GUEST}, headless=${USE_HEADLESS})..."
@@ -198,6 +197,12 @@ mkdir -p "${WORK_DIR}/qemu-build"
 echo "[4/5] Building QEMU + qemu-img with ${BUILD_THREADS} threads..."
 ninja -C "${WORK_DIR}/qemu-build" -j "${BUILD_THREADS}"
 
+QEMU_BINARY="$(find "${WORK_DIR}/qemu-build" -maxdepth 4 -type f -name "qemu-system-aarch64" -perm -u+x -print -quit)"
+if [[ -z "${QEMU_BINARY}" ]]; then
+    echo "ERROR: QEMU build completed without an executable qemu-system-aarch64 output." >&2
+    exit 1
+fi
+
 echo "[5/5] Building liblimbo.so and libcompat-limbo.so via CMake..."
 CMAKE_BUILD_DIR="${WORK_DIR}/cmake-build"
 cmake -S "${JNI_ROOT}" -B "${CMAKE_BUILD_DIR}" \
@@ -207,7 +212,15 @@ cmake -S "${JNI_ROOT}" -B "${CMAKE_BUILD_DIR}" \
     -DANDROID_PLATFORM="android-${API_LEVEL}" \
     -DLIMBO_HEADLESS="$( [[ "${USE_HEADLESS}" == "true" ]] && echo ON || echo OFF )"
 cmake --build "${CMAKE_BUILD_DIR}" -j "${BUILD_THREADS}"
+LIBLIMBO_BINARY="$(find "${CMAKE_BUILD_DIR}" -type f -name "liblimbo.so" -print -quit)"
+if [[ -z "${LIBLIMBO_BINARY}" ]]; then
+    echo "ERROR: CMake completed without producing liblimbo.so." >&2
+    exit 1
+fi
 
+# QEMU's upstream Meson target is an executable, not the shared object expected
+# by the current Android JNI dlopen() bridge. Keep this artifact classified as
+# an executable; never rename/copy it to libqemu-system-aarch64.so.
 # Write toolchain and source provenance manifest
 {
     echo "qemu_version=${QEMU_VERSION}"
@@ -215,8 +228,12 @@ cmake --build "${CMAKE_BUILD_DIR}" -j "${BUILD_THREADS}"
     echo "qemu_tarball_sha256=${ACTUAL_SHA256}"
     echo "build_host_abi=${BUILD_HOST}"
     echo "build_guest=${BUILD_GUEST}"
+    echo "qemu_binary=${QEMU_BINARY}"
+    echo "qemu_binary_sha256=$(sha256sum "${QEMU_BINARY}" | awk '{print $1}')"
+    echo "limbo_jni_library=${LIBLIMBO_BINARY}"
     echo "android_api=${API_LEVEL}"
     echo "headless=${USE_HEADLESS}"
+    echo "sdl_enabled=$([[ "${USE_HEADLESS}" == "false" ]] && echo true || echo false)"
     echo "virtfs=${USE_VIRTFS}"
     echo "ndk_path=${ANDROID_NDK_HOME}"
     echo "clang_version=$("${CC}" --version | head -n 1)"
@@ -226,4 +243,6 @@ cmake --build "${CMAKE_BUILD_DIR}" -j "${BUILD_THREADS}"
     echo "build_timestamp_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "${TOOLCHAIN_MANIFEST}"
 
-echo "Build complete. Manifest written to ${TOOLCHAIN_MANIFEST}"
+echo "Native build complete (QEMU executable + Limbo JNI library)."
+echo "NOTE: QEMU executable is not yet linked into the JNI dlopen() interface."
+echo "Manifest written to ${TOOLCHAIN_MANIFEST}"
