@@ -83,6 +83,34 @@ if [[ ! -x "${CC}" || ! -x "${CXX}" ]]; then
     exit 1
 fi
 
+if [[ "${BUILD_HOST}" != "arm64-v8a" || "${BUILD_GUEST}" != "aarch64-softmmu" ]]; then
+    echo "ERROR: The QEMU 9.1.2 JNI shared-library target is currently ARM64-only." >&2
+    exit 1
+fi
+
+SDL2_LIBRARY=""
+if [[ "${USE_HEADLESS}" != "true" ]]; then
+    if [[ "${USE_SDL}" != "true" ]]; then
+        echo "ERROR: GUI mode must keep SDL enabled. Set USE_SDL=true or explicitly select USE_HEADLESS=true." >&2
+        exit 1
+    fi
+    if [[ -z "${PKG_CONFIG_LIBDIR:-}" ]]; then
+        echo "ERROR: SDL GUI mode requires PKG_CONFIG_LIBDIR pointing to Android-ABI SDL2 .pc files." >&2
+        exit 1
+    fi
+    export PKG_CONFIG_SYSROOT_DIR="${PKG_CONFIG_SYSROOT_DIR:-${SYSROOT}}"
+    if ! pkg-config --exists sdl2; then
+        echo "ERROR: Android-target SDL2 was not found through pkg-config; refusing to silently build without SDL." >&2
+        exit 1
+    fi
+    SDL2_LIBDIR="$(pkg-config --variable=libdir sdl2)"
+    SDL2_LIBRARY="${SDL2_LIBDIR}/libSDL2.so"
+    if [[ ! -f "${SDL2_LIBRARY}" ]]; then
+        echo "ERROR: SDL2 was detected by pkg-config but libSDL2.so is missing: ${SDL2_LIBRARY}" >&2
+        exit 1
+    fi
+fi
+
 mkdir -p "${SRC_DIR}" "${OUT_DIR}"
 
 TARBALL="${SRC_DIR}/qemu-${QEMU_VERSION}.tar.xz"
@@ -187,19 +215,7 @@ fi
 if [[ "${USE_HEADLESS}" == "true" ]]; then
     QEMU_FLAGS+=("--disable-sdl" "--disable-sdl-image" "--disable-vnc" "--audio-drv-list=")
 else
-    if [[ "${USE_SDL}" != "true" ]]; then
-        echo "ERROR: GUI mode must keep SDL enabled. Set USE_SDL=true or explicitly select USE_HEADLESS=true." >&2
-        exit 1
-    fi
-    if [[ -z "${PKG_CONFIG_LIBDIR:-}" ]]; then
-        echo "ERROR: SDL GUI mode requires PKG_CONFIG_LIBDIR pointing to Android-ABI SDL2 .pc files." >&2
-        exit 1
-    fi
-    export PKG_CONFIG_SYSROOT_DIR="${PKG_CONFIG_SYSROOT_DIR:-${SYSROOT}}"
-    if ! pkg-config --exists sdl2; then
-        echo "ERROR: Android-target SDL2 was not found through pkg-config; refusing to silently build without SDL." >&2
-        exit 1
-    fi
+    # SDL2 target and shared library were validated before downloading QEMU.
     QEMU_FLAGS+=("--enable-sdl" "--enable-vnc" "--disable-vnc-jpeg" "--disable-vnc-sasl")
 fi
 
@@ -263,12 +279,6 @@ cp -f "${LIBLIMBO_BINARY}" "${JNI_LIBS_DIR}/"
 cp -f "${LIBCOMPAT_BINARY}" "${JNI_LIBS_DIR}/"
 
 if [[ "${USE_HEADLESS}" != "true" ]]; then
-    SDL2_LIBDIR="$(pkg-config --variable=libdir sdl2)"
-    SDL2_LIBRARY="${SDL2_LIBDIR}/libSDL2.so"
-    if [[ ! -f "${SDL2_LIBRARY}" ]]; then
-        echo "ERROR: SDL2 was detected by pkg-config but libSDL2.so is missing: ${SDL2_LIBRARY}" >&2
-        exit 1
-    fi
     cp -f "${SDL2_LIBRARY}" "${JNI_LIBS_DIR}/"
 fi
 
