@@ -267,6 +267,11 @@ JNIEXPORT jlong JNICALL Java_com_max2idea_android_limbo_jni_VMExecutor_nativeCre
     const char *vm_id_str = (vm_id != NULL) ? (*env)->GetStringUTFChars(env, vm_id, NULL) : NULL;
     pthread_mutex_lock(&g_table_lock);
     int64_t id = allocate_instance_locked(vm_id_str);
+    // The existing SDL refresh/input JNI callbacks still target the active UI VM.
+    // Keep their default handle valid when the first per-instance VM is created.
+    if (id > 0 && g_default_instance_id <= 0) {
+        g_default_instance_id = id;
+    }
     pthread_mutex_unlock(&g_table_lock);
     if (vm_id != NULL && vm_id_str != NULL) {
         (*env)->ReleaseStringUTFChars(env, vm_id, vm_id_str);
