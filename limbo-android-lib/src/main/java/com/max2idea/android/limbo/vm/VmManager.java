@@ -240,32 +240,34 @@ public class VmManager {
         if (instance == null) {
             return;
         }
-        VmRuntimeController controller = getController(vmId);
-        if (error != null) {
-            if (controller != null) {
-                controller.handleUnexpectedCrash(exitCode, error, null);
+        synchronized (instance) {
+            VmRuntimeController controller = getController(vmId);
+            if (error != null) {
+                if (controller != null) {
+                    controller.handleUnexpectedCrash(exitCode, error, null);
+                } else {
+                    instance.getRuntime().setAllocatedRamMB(0);
+                    instance.getRuntime().setExitCode(exitCode);
+                    instance.getRuntime().setLastError(error);
+                    instance.getRuntime().setNativeHandleId(-1L);
+                    instance.getRuntime().setState(VmRuntime.State.ERROR);
+                }
+                persistRuntimeStateQuietly(vmId, VmRuntime.State.ERROR, exitCode, error);
             } else {
-                instance.getRuntime().setAllocatedRamMB(0);
+                if (controller != null) {
+                    controller.closeChannels();
+                }
                 instance.getRuntime().setExitCode(exitCode);
-                instance.getRuntime().setLastError(error);
-                instance.getRuntime().setNativeHandleId(-1L);
-                instance.getRuntime().setState(VmRuntime.State.ERROR);
+                instance.getRuntime().setLastError(null);
+                if (lifecycleManager.isTransitionAllowed(lifecycleManager.getState(instance.getVmId()), VmRuntime.State.STOPPED)) {
+                    lifecycleManager.transition(instance, VmRuntime.State.STOPPED, "VM stopped");
+                } else {
+                    instance.getRuntime().setAllocatedRamMB(0);
+                    instance.getRuntime().setNativeHandleId(-1L);
+                    instance.getRuntime().setState(VmRuntime.State.STOPPED);
+                }
+                persistRuntimeStateQuietly(vmId, VmRuntime.State.STOPPED, exitCode, null);
             }
-            persistRuntimeStateQuietly(vmId, VmRuntime.State.ERROR, exitCode, error);
-        } else {
-            if (controller != null) {
-                controller.closeChannels();
-            }
-            instance.getRuntime().setExitCode(exitCode);
-            instance.getRuntime().setLastError(null);
-            if (lifecycleManager.isTransitionAllowed(lifecycleManager.getState(instance.getVmId()), VmRuntime.State.STOPPED)) {
-                lifecycleManager.transition(instance, VmRuntime.State.STOPPED, "VM stopped");
-            } else {
-                instance.getRuntime().setAllocatedRamMB(0);
-                instance.getRuntime().setNativeHandleId(-1L);
-                instance.getRuntime().setState(VmRuntime.State.STOPPED);
-            }
-            persistRuntimeStateQuietly(vmId, VmRuntime.State.STOPPED, exitCode, null);
         }
     }
 
@@ -273,10 +275,16 @@ public class VmManager {
      * Stops only the targeted VM instance without affecting any unrelated running VM.
      */
     public void stopSingleVm(String vmId) {
-        VmRuntimeController controller = getController(vmId);
-        if (controller != null) {
-            controller.stopGracefully();
-            persistRuntimeStateQuietly(vmId, VmRuntime.State.STOPPED, 0, null);
+        VmInstance instance = getInstanceById(vmId);
+        if (instance == null) {
+            return;
+        }
+        synchronized (instance) {
+            VmRuntimeController controller = getController(vmId);
+            if (controller != null) {
+                controller.stopGracefully();
+                persistRuntimeStateQuietly(vmId, VmRuntime.State.STOPPED, 0, null);
+            }
         }
     }
 
