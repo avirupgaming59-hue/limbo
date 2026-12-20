@@ -4,9 +4,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../.." && pwd)"
-JNI_C="${ROOT}/limbo/limbo/vm-executor-jni.c"
-JNI_H="${ROOT}/limbo/limbo/vm-executor-jni.h"
-JAVA_SRC="${ROOT}/../java/com/max2idea/android/limbo/jni/VMExecutor.java"
+JNI_C="${ROOT}/limbo-android-lib/src/main/jni/limbo/vm-executor-jni.c"
+JNI_H="${ROOT}/limbo-android-lib/src/main/jni/limbo/vm-executor-jni.h"
+JAVA_SRC="${ROOT}/limbo-android-lib/src/main/java/com/max2idea/android/limbo/jni/VMExecutor.java"
 
 for file in "${JNI_C}" "${JNI_H}" "${JAVA_SRC}"; do
     if [[ ! -f "${file}" ]]; then
