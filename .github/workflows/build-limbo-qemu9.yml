@@ -69,6 +69,50 @@ jobs:
           done
           patch --dry-run --directory "${patch_dir}" --strip=1 \
             < limbo-android-lib/src/main/jni/patches/qemu-9.1.2-limbo-shared-library.patch
+          for source_file in include/sysemu/sysemu.h include/sysemu/runstate.h qapi/run-state.json; do
+            curl --fail --location --retry 2 \
+              "https://raw.githubusercontent.com/qemu/qemu/v9.1.2/${source_file}" \
+              --output "${patch_dir}/$(basename "${source_file}")"
+          done
+          python3 - "${patch_dir}" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          source_dir = pathlib.Path(sys.argv[1])
+          sysemu = (source_dir / "sysemu.h").read_text()
+          runstate = (source_dir / "runstate.h").read_text()
+          schema = (source_dir / "run-state.json").read_text()
+
+          required_api = (
+              "void qemu_init(int argc, char **argv);",
+              "int qemu_main_loop(void);",
+              "void qemu_cleanup(int);",
+          )
+          for declaration in required_api:
+              if declaration not in sysemu:
+                  raise SystemExit(f"QEMU 9.1.2 lifecycle ABI mismatch: {declaration}")
+
+          for declaration in (
+              "void qemu_system_reset_request(ShutdownCause reason);",
+              "void qemu_system_shutdown_request(ShutdownCause reason);",
+          ):
+              if declaration not in runstate:
+                  raise SystemExit(f"QEMU 9.1.2 shutdown API mismatch: {declaration}")
+
+          enum = re.search(r"\\{\\s*'enum':\\s*'ShutdownCause',(.*?)\\}", schema, re.S)
+          data = re.search(r"'data'\\s*:\\s*\\[(.*?)\\]", enum.group(1), re.S) if enum else None
+          if not data:
+              raise SystemExit("Could not parse QEMU 9.1.2 ShutdownCause enumeration")
+          causes = re.findall(r"'([a-z0-9-]+)'", data.group(1))
+          expected = {"host-signal": 4, "guest-reset": 7}
+          for cause, index in expected.items():
+              if causes.index(cause) != index:
+                  raise SystemExit(
+                      f"QEMU ShutdownCause value changed: {cause}={causes.index(cause)}, expected {index}"
+                  )
+          print("PASS: QEMU 9.1.2 lifecycle ABI and ShutdownCause enum values match Limbo JNI.")
+          PY
 
       - name: Verify QEMU 9.1.2 JNI ABI contract
         run: bash limbo-android-lib/src/main/jni/scripts/verify_qemu_jni_abi.sh
