@@ -7,8 +7,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../.." && pwd)"
 JNI_C="${ROOT}/limbo-android-lib/src/main/jni/limbo/vm-executor-jni.c"
 JNI_H="${ROOT}/limbo-android-lib/src/main/jni/limbo/vm-executor-jni.h"
 JAVA_SRC="${ROOT}/limbo-android-lib/src/main/java/com/max2idea/android/limbo/jni/VMExecutor.java"
+QEMU_BUILD="${ROOT}/limbo-android-lib/src/main/jni/scripts/build_qemu_android.sh"
+QEMU_PATCH="${ROOT}/limbo-android-lib/src/main/jni/patches/qemu-9.1.2-limbo-shared-library.patch"
+ANDROID_GRADLE="${ROOT}/limbo-android-lib/build.gradle"
 
-for file in "${JNI_C}" "${JNI_H}" "${JAVA_SRC}"; do
+for file in "${JNI_C}" "${JNI_H}" "${JAVA_SRC}" "${QEMU_BUILD}" "${QEMU_PATCH}" "${ANDROID_GRADLE}"; do
     if [[ ! -f "${file}" ]]; then
         echo "ERROR: Expected JNI contract file is missing: ${file}" >&2
         exit 1
@@ -39,4 +42,15 @@ for method in nativeCreateInstance nativeStartInstance nativeStopInstance native
     require_contains "${JNI_H}" "Java_com_max2idea_android_limbo_jni_VMExecutor_${method}"
 done
 
-echo "PASS: QEMU 9.1.2 lifecycle ABI and per-instance JNI declarations are consistent."
+# Ensure the native build creates a true shared library from QEMU's upstream
+# system-emulator object graph, verifies release provenance, and stages it for
+# the later APK phase without renaming a standalone executable.
+require_contains "${QEMU_PATCH}" "option('limbo_android_shared'"
+require_contains "${QEMU_PATCH}" "shared_library(exe_name, [])"
+require_contains "${QEMU_BUILD}" 'meson configure "${WORK_DIR}/qemu-build" -Dlimbo_android_shared=true'
+require_contains "${QEMU_BUILD}" 'libqemu-system-aarch64.so'
+require_contains "${QEMU_BUILD}" 'gpg --verify "${QEMU_SIGNATURE}" "${TARBALL}"'
+require_contains "${QEMU_BUILD}" 'qemu_system_shutdown_request qemu_system_reset_request'
+require_contains "${ANDROID_GRADLE}" 'jniLibs.srcDirs += file("src/main/jni/build-qemu-arm64-v8a/out/jniLibs")'
+
+echo "PASS: QEMU 9.1.2 lifecycle ABI, per-instance JNI declarations, and native staging contract are consistent."
