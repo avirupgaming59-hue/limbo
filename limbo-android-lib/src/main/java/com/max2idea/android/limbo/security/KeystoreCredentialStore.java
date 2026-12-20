@@ -12,6 +12,7 @@ import android.util.Log;
 
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.Arrays;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -85,6 +86,8 @@ public class KeystoreCredentialStore {
         } catch (Exception e) {
             Log.e(TAG, "Failed to encrypt SSH credential for VM " + safeVmId + ": " + e.getClass().getSimpleName());
             return false;
+        } finally {
+            Arrays.fill(plaintext, (byte) 0);
         }
     }
 
@@ -120,7 +123,11 @@ public class KeystoreCredentialStore {
                 cipher.updateAAD(buildAad(safeVmId));
             }
             byte[] plaintext = cipher.doFinal(ciphertext);
-            return new String(plaintext, StandardCharsets.UTF_8);
+            try {
+                return new String(plaintext, StandardCharsets.UTF_8);
+            } finally {
+                Arrays.fill(plaintext, (byte) 0);
+            }
         } catch (Exception e) {
             Log.e(TAG, "Failed to decrypt SSH credential for VM " + safeVmId + ": " + e.getClass().getSimpleName());
             return null;
