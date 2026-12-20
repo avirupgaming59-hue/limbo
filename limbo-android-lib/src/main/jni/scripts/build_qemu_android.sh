@@ -166,7 +166,7 @@ if ! grep -Fq "option('limbo_android_shared'" "${QEMU_SRC}/meson_options.txt"; t
     patch --directory "${QEMU_SRC}" --strip=1 --forward < "${LIMBO_QEMU_PATCH}"
 fi
 if ! grep -Fq "limbo_android_shared" "${QEMU_SRC}/meson_options.txt" \
-        || ! grep -Fq "shared_library(exe_name, [])" "${QEMU_SRC}/meson.build"; then
+        || ! grep -Fq "shared_library(exe_name, []," "${QEMU_SRC}/meson.build"; then
     echo "ERROR: QEMU 9.1.2 Limbo shared-library patch did not apply completely." >&2
     exit 1
 fi
