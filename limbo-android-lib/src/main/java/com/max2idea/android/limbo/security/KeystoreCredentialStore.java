@@ -29,6 +29,9 @@ public class KeystoreCredentialStore {
     private static final String PREFS_NAME = "limbo_encrypted_creds";
     private static final String TRANSFORMATION = "AES/GCM/NoPadding";
     private static final int GCM_TAG_BITS = 128;
+    private static final int GCM_IV_BYTES = 12;
+    private static final int MAX_CREDENTIAL_BYTES = 64 * 1024;
+    private static final String FORMAT_V2 = "v2";
 
     private final SharedPreferences prefs;
 
@@ -58,7 +61,11 @@ public class KeystoreCredentialStore {
     }
 
     public boolean saveSshCredential(String vmId, String secretValue) {
-        if (vmId == null || secretValue == null) {
+        if (vmId == null || secretValue == null || secretValue.isEmpty()) {
+            return false;
+        }
+        byte[] plaintext = secretValue.getBytes(StandardCharsets.UTF_8);
+        if (plaintext.length > MAX_CREDENTIAL_BYTES) {
             return false;
         }
         String safeVmId = PathSecurity.sanitizeVmId(vmId);
@@ -66,9 +73,12 @@ public class KeystoreCredentialStore {
             SecretKey key = getOrCreateKey();
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.ENCRYPT_MODE, key);
+            cipher.updateAAD(buildAad(safeVmId));
             byte[] iv = cipher.getIV();
-            byte[] ciphertext = cipher.doFinal(secretValue.getBytes(StandardCharsets.UTF_8));
-            String encoded = Base64.encodeToString(iv, Base64.NO_WRAP)
+            byte[] ciphertext = cipher.doFinal(plaintext);
+            String encoded = FORMAT_V2
+                    + ":"
+                    + Base64.encodeToString(iv, Base64.NO_WRAP)
                     + ":"
                     + Base64.encodeToString(ciphertext, Base64.NO_WRAP);
             return prefs.edit().putString("ssh_" + safeVmId, encoded).commit();
@@ -84,22 +94,41 @@ public class KeystoreCredentialStore {
         }
         String safeVmId = PathSecurity.sanitizeVmId(vmId);
         String encoded = prefs.getString("ssh_" + safeVmId, null);
-        if (encoded == null || !encoded.contains(":")) {
+        if (encoded == null || encoded.isEmpty()) {
             return null;
         }
         try {
-            String[] parts = encoded.split(":", 2);
-            byte[] iv = Base64.decode(parts[0], Base64.NO_WRAP);
-            byte[] ciphertext = Base64.decode(parts[1], Base64.NO_WRAP);
+            String[] parts = encoded.split(":", -1);
+            final boolean version2 = parts.length == 3 && FORMAT_V2.equals(parts[0]);
+            if ((!version2 && parts.length != 2) || (version2 && parts.length != 3)) {
+                return null;
+            }
+            int ivIndex = version2 ? 1 : 0;
+            int ciphertextIndex = version2 ? 2 : 1;
+            byte[] iv = Base64.decode(parts[ivIndex], Base64.NO_WRAP);
+            byte[] ciphertext = Base64.decode(parts[ciphertextIndex], Base64.NO_WRAP);
+            if (iv.length != GCM_IV_BYTES || ciphertext.length < GCM_TAG_BITS / 8
+                    || ciphertext.length > MAX_CREDENTIAL_BYTES + GCM_TAG_BITS / 8) {
+                return null;
+            }
             SecretKey key = getOrCreateKey();
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
+            // Version 1 records remain readable for backward compatibility. New records
+            // authenticate the VM identifier so ciphertext cannot be moved between VMs.
+            if (version2) {
+                cipher.updateAAD(buildAad(safeVmId));
+            }
             byte[] plaintext = cipher.doFinal(ciphertext);
             return new String(plaintext, StandardCharsets.UTF_8);
         } catch (Exception e) {
             Log.e(TAG, "Failed to decrypt SSH credential for VM " + safeVmId + ": " + e.getClass().getSimpleName());
             return null;
         }
+    }
+
+    private static byte[] buildAad(String safeVmId) {
+        return ("limbo:ssh:" + safeVmId).getBytes(StandardCharsets.UTF_8);
     }
 
     public boolean deleteSshCredential(String vmId) {
