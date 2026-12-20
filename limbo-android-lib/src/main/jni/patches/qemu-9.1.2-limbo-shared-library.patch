@@ -5,7 +5,7 @@ diff --git a/meson_options.txt b/meson_options.txt
  # These options do not correspond to a --enable/--disable-* option
  # on the configure script command line.  If you add more, list them in
  # scripts/meson-buildoptions.py's SKIP_OPTIONS constant too.
- 
+
 +option('limbo_android_shared', type : 'boolean', value: false,
 +       description: 'build the AArch64 system emulator as a JNI-loadable shared library')
 +
