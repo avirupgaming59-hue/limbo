@@ -1,0 +1,45 @@
+diff --git a/meson_options.txt b/meson_options.txt
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -4,6 +4,9 @@
+ # here make sure to run "make update-buildoptions".
+ 
++option('limbo_android_shared', type : 'boolean', value: false,
++       description: 'build the AArch64 system emulator as a JNI-loadable shared library')
++
+ option('qemu_suffix', type : 'string', value: 'qemu',
+        description: 'Suffix for QEMU data/modules/config directories (can be empty)')
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -4030,13 +4030,25 @@
+-    emulator = executable(exe_name, exe['sources'],
+-               install: true,
+-               c_args: c_args,
+-               dependencies: arch_deps + exe['dependencies'],
+-               objects: lib.extract_all_objects(recursive: true),
+-               link_depends: [block_syms, qemu_syms],
+-               link_args: link_args,
+-               win_subsystem: exe['win_subsystem'])
++    if get_option('limbo_android_shared') and target == 'aarch64-softmmu'
++      # Limbo's Android JNI bridge calls qemu_init(), qemu_main_loop(), and
++      # qemu_cleanup() in-process. Link the same upstream QEMU object graph
++      # as a shared library; never rename the standalone emulator executable.
++      emulator = shared_library(exe_name, [],
++                 install: false,
++                 c_args: c_args,
++                 dependencies: arch_deps + exe['dependencies'],
++                 objects: lib.extract_all_objects(recursive: true),
++                 link_depends: [block_syms, qemu_syms],
++                 link_args: link_args,
++                 win_subsystem: exe['win_subsystem'])
++    else
++      emulator = executable(exe_name, exe['sources'],
++                 install: true,
++                 c_args: c_args,
++                 dependencies: arch_deps + exe['dependencies'],
++                 objects: lib.extract_all_objects(recursive: true),
++                 link_depends: [block_syms, qemu_syms],
++                 link_args: link_args,
++                 win_subsystem: exe['win_subsystem'])
++    endif
