@@ -246,7 +246,7 @@ mkdir -p "${WORK_DIR}/qemu-build"
 
 # Reconfigure Meson after QEMU's standard configure step. This toggles a
 # version-pinned target definition; it does not replace or rename an executable.
-meson configure "${WORK_DIR}/qemu-build" -Dlimbo_android_shared=true
+meson configure "${WORK_DIR}/qemu-build" -Dlimbo_android_shared=true -Db_staticpic=true
 
 echo "[4/5] Building QEMU JNI shared library + qemu-img with ${BUILD_THREADS} threads..."
 ninja -C "${WORK_DIR}/qemu-build" -j "${BUILD_THREADS}"
