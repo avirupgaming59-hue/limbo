@@ -85,17 +85,25 @@ public class VmManager {
             throw new IllegalStateException("Runtime preset can only be changed while the VM is stopped");
         }
 
-        VmProfile source = instance != null ? instance.getProfile() : profileStore.load(safeId);
-        if (source == null) {
-            throw new IllegalArgumentException("No saved VM profile exists for " + safeId);
+        if (instance == null) {
+            VmProfile source = profileStore.load(safeId);
+            if (source == null) {
+                throw new IllegalArgumentException("No saved VM profile exists for " + safeId);
+            }
+            VmProfile updated = VmRuntimePresets.apply(source, preset);
+            profileStore.save(updated);
+            return updated;
         }
 
-        VmProfile updated = VmRuntimePresets.apply(source, preset);
-        profileStore.save(updated);
-        if (instance != null) {
+        synchronized (instance) {
+            if (instance.getRuntime().isActive()) {
+                throw new IllegalStateException("Runtime preset can only be changed while the VM is stopped");
+            }
+            VmProfile updated = VmRuntimePresets.apply(instance.getProfile(), preset);
+            profileStore.save(updated);
             instance.replaceProfile(updated);
+            return updated;
         }
-        return updated;
     }
 
     public VmLifecycleManager getLifecycleManager() {
