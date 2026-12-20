@@ -81,10 +81,6 @@ public class VmManager {
         }
         String safeId = PathSecurity.sanitizeVmId(vmId);
         VmInstance instance = instances.get(safeId);
-        if (instance != null && instance.getRuntime().isActive()) {
-            throw new IllegalStateException("Runtime preset can only be changed while the VM is stopped");
-        }
-
         if (instance == null) {
             VmProfile source = profileStore.load(safeId);
             if (source == null) {
@@ -222,19 +218,21 @@ public class VmManager {
         if (instance == null) {
             return;
         }
-        VmRuntimeController controller = getController(vmId);
-        if (controller != null && controller.getState() == VmRuntime.State.STOPPED) {
-            lifecycleManager.tryAcquireStart(instance, "Starting VM");
+        synchronized (instance) {
+            VmRuntimeController controller = getController(vmId);
+            if (controller != null && controller.getState() == VmRuntime.State.STOPPED) {
+                lifecycleManager.tryAcquireStart(instance, "Starting VM");
+            }
+            if (controller != null && controller.getState() != VmRuntime.State.RUNNING) {
+                controller.markRunning(nativeHandleId, allocatedRamMB);
+            } else {
+                instance.getRuntime().setNativeHandleId(nativeHandleId);
+                instance.getRuntime().setAllocatedRamMB(allocatedRamMB);
+                instance.getRuntime().setStartedAtMs(System.currentTimeMillis());
+                instance.getRuntime().setState(VmRuntime.State.RUNNING);
+            }
+            persistRuntimeStateQuietly(vmId, VmRuntime.State.RUNNING, 0, null);
         }
-        if (controller != null && controller.getState() != VmRuntime.State.RUNNING) {
-            controller.markRunning(nativeHandleId, allocatedRamMB);
-        } else {
-            instance.getRuntime().setNativeHandleId(nativeHandleId);
-            instance.getRuntime().setAllocatedRamMB(allocatedRamMB);
-            instance.getRuntime().setStartedAtMs(System.currentTimeMillis());
-            instance.getRuntime().setState(VmRuntime.State.RUNNING);
-        }
-        persistRuntimeStateQuietly(vmId, VmRuntime.State.RUNNING, 0, null);
     }
 
     public void markStopped(String vmId, int exitCode, String error) {
