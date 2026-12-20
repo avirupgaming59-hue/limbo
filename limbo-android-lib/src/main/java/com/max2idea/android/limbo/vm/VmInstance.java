@@ -15,7 +15,7 @@ public class VmInstance {
     private static final int BASE_NOTIFICATION_ID = 2000;
 
     private final String vmId;
-    private final VmProfile profile;
+    private volatile VmProfile profile;
     private final VmRuntime runtime;
     private final File instanceDir;
     private final File serialSocketFile;
@@ -40,6 +40,24 @@ public class VmInstance {
 
     public VmProfile getProfile() {
         return profile;
+    }
+
+    /**
+     * Replaces configuration only after the manager has verified that this VM is stopped.
+     * The instance and its runtime controller continue to reference the same VM identity.
+     */
+    void replaceProfile(VmProfile replacement) {
+        if (replacement == null) {
+            throw new IllegalArgumentException("Replacement VM profile must not be null");
+        }
+        if (!vmId.equals(PathSecurity.sanitizeVmId(replacement.vmId))) {
+            throw new IllegalArgumentException("Replacement profile belongs to a different VM");
+        }
+        java.util.List<String> errors = replacement.validate();
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException("Invalid replacement VM profile: " + errors.get(0));
+        }
+        this.profile = replacement;
     }
 
     public VmRuntime getRuntime() {
