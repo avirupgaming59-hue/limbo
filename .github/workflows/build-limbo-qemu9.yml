@@ -43,8 +43,8 @@ jobs:
         run: |
           set -euo pipefail
           git diff --check
-          git fetch origin main --depth=1
-          base="$(git merge-base origin/main HEAD)"
+          git fetch origin master --depth=1
+          base="$(git merge-base origin/master HEAD)"
           git diff --exit-code "$base" HEAD -- \
             ':(glob)**/src/main/res/**' \
             ':(glob)**/*.xml' \
