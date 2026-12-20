@@ -44,6 +44,27 @@ public final class MediaIntegrityVerifier {
     private MediaIntegrityVerifier() {
     }
 
+    public enum VerificationState {
+        PENDING,
+        DOWNLOADING,
+        DOWNLOADED,
+        CHECKSUM_VERIFIED,
+        SIGNATURE_VERIFIED,
+        VERIFICATION_FAILED,
+        VERIFICATION_UNAVAILABLE
+    }
+
+    public interface SignatureVerifier {
+        /**
+         * Verifies an official detached digital signature against {@code targetFile}
+         * using trusted vendor key material. Must return {@link SignatureVerificationState#NOT_AVAILABLE}
+         * or {@link SignatureVerificationState#INVALID} when verification cannot succeed.
+         */
+        SignatureVerificationState verifyDetachedSignature(File targetFile,
+                                                           byte[] signatureBytes,
+                                                           OsCatalogModels.SignatureInfo info);
+    }
+
     public enum SignatureVerificationState {
         NOT_AVAILABLE,
         /**
@@ -51,6 +72,7 @@ public final class MediaIntegrityVerifier {
          * is deferred to a later phase once a signature verifier library is integrated.
          */
         METADATA_PRESENT_NOT_VERIFIED,
+        VERIFIED,
         INVALID
     }
 
@@ -240,6 +262,30 @@ public final class MediaIntegrityVerifier {
             }
         }
         return result;
+    }
+
+    /**
+     * Extracts optional declared byte sizes from Rocky/AlmaLinux CHECKSUM comment lines:
+     * {@code # Rocky-9-latest-aarch64-boot.iso: 1502394368 bytes}
+     */
+    public static Map<String, Long> parseChecksumSizes(String manifestContent) {
+        Map<String, Long> sizes = new LinkedHashMap<>();
+        if (manifestContent == null || manifestContent.trim().isEmpty()) {
+            return sizes;
+        }
+        Pattern sizePattern = Pattern.compile("^#\\s+([^:\\s]+):\\s+(\\d+)\\s+bytes\\s*$");
+        for (String rawLine : manifestContent.split("\\r?\\n")) {
+            Matcher m = sizePattern.matcher(rawLine.trim());
+            if (m.matches()) {
+                try {
+                    String safeName = OfficialSourcePolicy.sanitizeMediaFilename(m.group(1));
+                    sizes.put(safeName, Long.parseLong(m.group(2)));
+                } catch (SecurityException | NumberFormatException ignore) {
+                    // Skip unsafe/malformed size comments
+                }
+            }
+        }
+        return sizes;
     }
 
     public static boolean constantTimeEqualsHex(String expectedHex, String actualHex) {

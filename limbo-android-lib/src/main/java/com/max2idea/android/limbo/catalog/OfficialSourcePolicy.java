@@ -51,8 +51,8 @@ public final class OfficialSourcePolicy {
         put(map, "debian", "debian.org");
         put(map, "ubuntu", "ubuntu.com");
         put(map, "kali", "kali.org");
-        put(map, "arch", "archlinux.org");
-        put(map, "fedora", "fedoraproject.org");
+        put(map, "arch", "archlinux.org", "pkgbuild.com");
+        put(map, "fedora", "fedoraproject.org", "getfedora.org");
         put(map, "alpine", "alpinelinux.org");
         put(map, "opensuse", "opensuse.org");
         put(map, "manjaro", "manjaro.org");
@@ -173,6 +173,32 @@ public final class OfficialSourcePolicy {
             return uri.getHost() == null ? "" : normalizeHost(uri.getHost());
         } catch (URISyntaxException ex) {
             return "";
+        }
+    }
+
+    /**
+     * Prevents treating HTML portals, directory listings, or generic webpages as direct ISO files.
+     */
+    public static boolean isDirectMediaUrlPath(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            return false;
+        }
+        try {
+            URI uri = new URI(rawUrl.trim());
+            String path = uri.getPath();
+            if (path == null || path.isEmpty() || path.endsWith("/")) {
+                return false;
+            }
+            String lower = path.toLowerCase(Locale.US);
+            if (lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".php")
+                    || lower.endsWith(".json") || lower.endsWith(".yaml") || lower.endsWith(".yml")
+                    || lower.endsWith(".txt") || lower.endsWith(".torrent") || lower.endsWith(".asc")
+                    || lower.endsWith(".sig")) {
+                return false;
+            }
+            return MediaIntegrityVerifier.isAllowedMediaFilename(path.substring(path.lastIndexOf('/') + 1));
+        } catch (URISyntaxException ex) {
+            return false;
         }
     }
 
