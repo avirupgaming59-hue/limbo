@@ -1,6 +1,6 @@
 /*
  Copyright (C) Max Kastanas 2012
- Upgraded for QEMU 9.x multi-instance lifecycle isolation and memory safety
+ Upgraded for QEMU 9.x per-VM handles, a process-global runtime guard, and memory safety
 
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
