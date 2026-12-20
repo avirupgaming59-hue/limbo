@@ -489,7 +489,7 @@ JNIEXPORT jstring JNICALL Java_com_max2idea_android_limbo_jni_VMExecutor_nativeS
         typedef void (*reset_vm_t)(int);
         reset_vm_t fn = (reset_vm_t) dlsym(dl_handle, "qemu_system_reset_request");
         if (fn != NULL) {
-            fn(6); /* SHUTDOWN_CAUSE_GUEST_RESET */
+            fn(7); /* QEMU 9.1.2 ShutdownCause::guest-reset */
             snprintf(res_msg, sizeof(res_msg), "VM Restart Request");
         } else {
             snprintf(res_msg, sizeof(res_msg), "Missing symbol qemu_system_reset_request");
@@ -498,7 +498,7 @@ JNIEXPORT jstring JNICALL Java_com_max2idea_android_limbo_jni_VMExecutor_nativeS
         typedef void (*stop_vm_t)(int);
         stop_vm_t fn = (stop_vm_t) dlsym(dl_handle, "qemu_system_shutdown_request");
         if (fn != NULL) {
-            fn(3); /* SHUTDOWN_CAUSE_HOST_SIGNAL */
+            fn(4); /* QEMU 9.1.2 ShutdownCause::host-signal */
             snprintf(res_msg, sizeof(res_msg), "VM Stop Request");
         } else {
             snprintf(res_msg, sizeof(res_msg), "Missing symbol qemu_system_shutdown_request");
