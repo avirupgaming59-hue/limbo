@@ -1,12 +1,19 @@
 package com.max2idea.android.limbo.vm;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.File;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertTrue;
 
 public class VmRuntimePresetsTest {
+
+    @Rule
+    public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
     private VmProfile createProfile() {
         VmProfile profile = new VmProfile("vm-presets", "Preset test");
@@ -71,5 +78,30 @@ public class VmRuntimePresetsTest {
     @Test
     public void exposesAllFourPresets() {
         assertEquals(4, VmRuntimePresets.available().size());
+    }
+
+    @Test
+    public void managerPersistsPresetAndRefreshesStoppedInstance() throws Exception {
+        File vmRoot = temporaryFolder.newFolder("vm-manager-presets");
+        VmManager manager = new VmManager(vmRoot);
+        VmProfile source = createProfile();
+        manager.registerOrGet(source);
+
+        VmProfile result = manager.applyRuntimePreset(source.vmId, VmRuntimePresets.Preset.LOW_MEMORY);
+
+        assertEquals(512, result.ramMB);
+        assertEquals(1, manager.getInstanceById(source.vmId).getProfile().cpuCores);
+        assertEquals(512, manager.getProfileStore().load(source.vmId).ramMB);
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void managerRejectsPresetChangesForActiveVm() throws Exception {
+        File vmRoot = temporaryFolder.newFolder("vm-manager-active-presets");
+        VmManager manager = new VmManager(vmRoot);
+        VmProfile source = createProfile();
+        manager.registerOrGet(source);
+        manager.markRunning(source.vmId, 77L, source.ramMB);
+
+        manager.applyRuntimePreset(source.vmId, VmRuntimePresets.Preset.LOW_MEMORY);
     }
 }
