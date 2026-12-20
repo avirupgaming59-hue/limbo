@@ -1,7 +1,7 @@
 diff --git a/meson_options.txt b/meson_options.txt
 --- a/meson_options.txt
 +++ b/meson_options.txt
-@@ -1,5 +1,8 @@
+@@ -1,6 +1,9 @@
  # These options do not correspond to an --enable/--disable-* option
  # on the configure script command line.  If you add more, list them in
  # scripts/meson-buildoptions.py's SKIP_OPTIONS constant too.
@@ -14,7 +14,7 @@ diff --git a/meson_options.txt b/meson_options.txt
 diff --git a/meson.build b/meson.build
 --- a/meson.build
 +++ b/meson.build
-@@ -4024,8 +4024,21 @@
+@@ -4024,8 +4024,22 @@
 -    emulator = executable(exe_name, exe['sources'],
 -               install: true,
 -               c_args: c_args,
