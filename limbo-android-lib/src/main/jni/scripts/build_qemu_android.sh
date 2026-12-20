@@ -175,6 +175,7 @@ QEMU_FLAGS=(
     # A blank cross-prefix marks this as a cross build without asking for
     # non-existent NDK gcc/g++ binaries; explicit Clang wrappers are passed below.
     "--cross-prefix="
+    "--disable-pie"
     "--cc=${CC}"
     "--cxx=${CXX}"
     "--host-cc=${HOST_CC}"
