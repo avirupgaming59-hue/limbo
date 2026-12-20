@@ -14,7 +14,7 @@ diff --git a/meson_options.txt b/meson_options.txt
 diff --git a/meson.build b/meson.build
 --- a/meson.build
 +++ b/meson.build
-@@ -4024,8 +4024,22 @@
+@@ -4024,8 +4024,21 @@
 -    emulator = executable(exe_name, exe['sources'],
 -               install: true,
 -               c_args: c_args,
