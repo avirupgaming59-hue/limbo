@@ -38,6 +38,12 @@ static pthread_mutex_t g_table_lock = PTHREAD_MUTEX_INITIALIZER;
 static VmNativeHandle g_instances[MAX_VM_INSTANCES];
 static int64_t g_next_instance_id = 1;
 static int64_t g_default_instance_id = 0;
+/*
+ * QEMU system emulation uses process-global state. Per-VM handles isolate
+ * ownership and cleanup, but one shared QEMU image cannot host two independent
+ * system emulators concurrently in the same Android process.
+ */
+static int64_t g_qemu_active_instance_id = 0;
 
 static VmNativeHandle *find_instance_locked(int64_t instance_id) {
     if (instance_id <= 0) {
@@ -267,9 +273,8 @@ JNIEXPORT jlong JNICALL Java_com_max2idea_android_limbo_jni_VMExecutor_nativeCre
     const char *vm_id_str = (vm_id != NULL) ? (*env)->GetStringUTFChars(env, vm_id, NULL) : NULL;
     pthread_mutex_lock(&g_table_lock);
     int64_t id = allocate_instance_locked(vm_id_str);
-    // The existing SDL refresh/input JNI callbacks still target the active UI VM.
-    // Keep their default handle valid when the first per-instance VM is created.
-    if (id > 0 && g_default_instance_id <= 0) {
+    // SDL refresh/input JNI callbacks must target the current active UI VM.
+    if (id > 0 && find_instance_locked(g_default_instance_id) == NULL) {
         g_default_instance_id = id;
     }
     pthread_mutex_unlock(&g_table_lock);
@@ -313,6 +318,17 @@ JNIEXPORT jstring JNICALL Java_com_max2idea_android_limbo_jni_VMExecutor_nativeS
         snprintf(res_msg, sizeof(res_msg), "VM instance already started: %s", inst->vm_id);
         return (*env)->NewStringUTF(env, res_msg);
     }
+    if (g_qemu_active_instance_id > 0
+            && g_qemu_active_instance_id != (int64_t) instance_id) {
+        int64_t active_id = g_qemu_active_instance_id;
+        pthread_mutex_unlock(&g_table_lock);
+        snprintf(res_msg, sizeof(res_msg),
+                 "QEMU is already running for VM handle %lld; only one in-process system VM is supported.",
+                 (long long) active_id);
+        return (*env)->NewStringUTF(env, res_msg);
+    }
+    g_qemu_active_instance_id = (int64_t) instance_id;
+    g_default_instance_id = (int64_t) instance_id;
     inst->started = 1;
     inst->restart_requested = 0;
     pthread_mutex_unlock(&g_table_lock);
@@ -321,6 +337,9 @@ JNIEXPORT jstring JNICALL Java_com_max2idea_android_limbo_jni_VMExecutor_nativeS
     if (argv == NULL) {
         pthread_mutex_lock(&g_table_lock);
         inst->started = 0;
+        if (g_qemu_active_instance_id == (int64_t) instance_id) {
+            g_qemu_active_instance_id = 0;
+        }
         pthread_mutex_unlock(&g_table_lock);
         snprintf(res_msg, sizeof(res_msg), "Out of memory allocating QEMU argv");
         return (*env)->NewStringUTF(env, res_msg);
@@ -339,6 +358,9 @@ JNIEXPORT jstring JNICALL Java_com_max2idea_android_limbo_jni_VMExecutor_nativeS
             free_argv(argv, i);
             pthread_mutex_lock(&g_table_lock);
             inst->started = 0;
+            if (g_qemu_active_instance_id == (int64_t) instance_id) {
+                g_qemu_active_instance_id = 0;
+            }
             pthread_mutex_unlock(&g_table_lock);
             snprintf(res_msg, sizeof(res_msg), "Out of memory copying QEMU parameter %d", (int) i);
             return (*env)->NewStringUTF(env, res_msg);
@@ -372,6 +394,9 @@ JNIEXPORT jstring JNICALL Java_com_max2idea_android_limbo_jni_VMExecutor_nativeS
         free_argv(argv, argc);
         pthread_mutex_lock(&g_table_lock);
         inst->started = 0;
+        if (g_qemu_active_instance_id == (int64_t) instance_id) {
+            g_qemu_active_instance_id = 0;
+        }
         pthread_mutex_unlock(&g_table_lock);
         return (*env)->NewStringUTF(env, res_msg);
     }
@@ -428,6 +453,9 @@ JNIEXPORT jstring JNICALL Java_com_max2idea_android_limbo_jni_VMExecutor_nativeS
     pthread_mutex_lock(&g_table_lock);
     inst->dl_handle = NULL;
     inst->started = 0;
+    if (g_qemu_active_instance_id == (int64_t) instance_id) {
+        g_qemu_active_instance_id = 0;
+    }
     pthread_mutex_unlock(&g_table_lock);
 
     free_argv(argv, argc);
@@ -482,18 +510,31 @@ JNIEXPORT jstring JNICALL Java_com_max2idea_android_limbo_jni_VMExecutor_nativeS
 
 JNIEXPORT void JNICALL Java_com_max2idea_android_limbo_jni_VMExecutor_nativeDestroyInstance(
         JNIEnv *env, jobject thiz, jlong instance_id) {
+    void *dl_handle_to_close = NULL;
     pthread_mutex_lock(&g_table_lock);
     VmNativeHandle *inst = find_instance_locked((int64_t) instance_id);
+    if (inst != NULL && inst->started) {
+        pthread_mutex_unlock(&g_table_lock);
+        LOGE("Refusing to destroy active QEMU VM handle %lld", (long long) instance_id);
+        return;
+    }
     if (inst != NULL) {
-        if (inst->dl_handle != NULL && !inst->started) {
-            dlclose(inst->dl_handle);
-        }
+        dl_handle_to_close = inst->dl_handle;
         memset(inst, 0, sizeof(VmNativeHandle));
     }
     if (g_default_instance_id == (int64_t) instance_id) {
         g_default_instance_id = 0;
+        for (int i = 0; i < MAX_VM_INSTANCES; i++) {
+            if (g_instances[i].instance_id != 0) {
+                g_default_instance_id = g_instances[i].instance_id;
+                break;
+            }
+        }
     }
     pthread_mutex_unlock(&g_table_lock);
+    if (dl_handle_to_close != NULL) {
+        dlclose(dl_handle_to_close);
+    }
 }
 
 /* Legacy wrappers route through the isolated handle table */
