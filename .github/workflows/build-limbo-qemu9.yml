@@ -100,8 +100,8 @@ jobs:
               if declaration not in runstate:
                   raise SystemExit(f"QEMU 9.1.2 shutdown API mismatch: {declaration}")
 
-          enum = re.search(r"\\{\\s*'enum':\\s*'ShutdownCause',(.*?)\\}", schema, re.S)
-          data = re.search(r"'data'\\s*:\\s*\\[(.*?)\\]", enum.group(1), re.S) if enum else None
+          enum = re.search(r"\{\s*'enum':\s*'ShutdownCause',(.*?)\}", schema, re.S)
+          data = re.search(r"'data'\s*:\s*\[(.*?)\]", enum.group(1), re.S) if enum else None
           if not data:
               raise SystemExit("Could not parse QEMU 9.1.2 ShutdownCause enumeration")
           causes = re.findall(r"'([a-z0-9-]+)'", data.group(1))
