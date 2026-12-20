@@ -97,9 +97,9 @@ class VMExecutor extends MachineExecutor {
 
     private native String stop(int restart);
 
-    // Per-instance JNI signatures must stay in sync with vm-executor-jni.c and
-    // vm-executor-jni.h. These entry points are kept separate from the legacy
-    // start()/stop() bridge until the multi-VM launch path is wired end-to-end.
+    // Active per-instance JNI launcher. Keep these signatures in sync with
+    // vm-executor-jni.c and vm-executor-jni.h; legacy start()/stop() declarations
+    // remain only for compatibility with older native entry points.
     private native long nativeCreateInstance(String vmId);
 
     private native String nativeStartInstance(long handleId,
