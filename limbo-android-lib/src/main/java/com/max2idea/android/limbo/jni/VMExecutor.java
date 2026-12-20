@@ -97,14 +97,17 @@ class VMExecutor extends MachineExecutor {
 
     private native String stop(int restart);
 
-    // Per-instance native lifecycle hooks (VM isolation, QEMU 9.x JNI layer)
-    private native long nativeCreateInstance(String vmId, String storage_dir, String base_dir,
-                                             String lib_filename, String lib_path,
-                                             int sdl_scale_hint, Object[] params, Object[] envVars);
+    // Per-instance JNI signatures must stay in sync with vm-executor-jni.c and
+    // vm-executor-jni.h. These entry points are kept separate from the legacy
+    // start()/stop() bridge until the multi-VM launch path is wired end-to-end.
+    private native long nativeCreateInstance(String vmId);
 
-    private native String nativeStartInstance(long handleId);
+    private native String nativeStartInstance(long handleId,
+                                              String storageDir, String baseDir,
+                                              String libFilename, String libPath,
+                                              int sdlScaleHint, Object[] params, Object[] envVars);
 
-    private native int nativeStopInstance(long handleId, int restart);
+    private native String nativeStopInstance(long handleId, int restart);
 
     private native void nativeDestroyInstance(long handleId);
 
