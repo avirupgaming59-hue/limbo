@@ -112,6 +112,7 @@ class VMExecutor extends MachineExecutor {
     private native void nativeDestroyInstance(long handleId);
 
     private VmInstance activeVmInstance;
+    private volatile long activeNativeHandleId = -1L;
     private QemuArgParser.ParseResult lastParseResult;
 
     public native void setSDLRefreshRateDefault(int value);
@@ -803,11 +804,16 @@ private String getQemuLibrary() {
      */
     public String start() {
         String res = null;
+        VmManager vmManager = null;
+        String vmId = null;
+        long nativeHandleId = -1L;
+        boolean runtimeMarkedRunning = false;
         try {
             Context context = LimboApplication.getInstance();
-            // Enforce RAM Guard on constrained 3-4 GB devices before allocating QEMU guest RAM
-            RamGuard.Decision ramDecision = VmManager.getInstance(context)
-                    .evaluateLaunchMemory(context, getMachine().getMemory());
+            vmManager = VmManager.getInstance(context);
+
+            // Enforce RAM Guard before reserving a native QEMU instance.
+            RamGuard.Decision ramDecision = vmManager.evaluateLaunchMemory(context, getMachine().getMemory());
             if (!ramDecision.isAllowed()) {
                 Log.e(TAG, "RAM Guard rejected launch: " + ramDecision.message);
                 ToastUtils.toastLong(context, ramDecision.message);
@@ -819,8 +825,12 @@ private String getQemuLibrary() {
 
             String[] params = prepareParams(context);
             printParams(params);
+            if (activeVmInstance == null) {
+                throw new IllegalStateException("VM profile was not initialized before native launch.");
+            }
+            vmId = activeVmInstance.getVmId();
 
-            boolean isHeadless = activeVmInstance != null && activeVmInstance.getProfile().headless;
+            boolean isHeadless = activeVmInstance.getProfile().headless;
             if (!isHeadless && getMachine().getPaused() == 1 && MachineController.getInstance().isVNCEnabled()) {
                 continueVM(5000);
             }
@@ -835,16 +845,41 @@ private String getQemuLibrary() {
             String libFilename = getQemuLibrary();
             String libPath = FileUtils.getNativeLibDir(context) + "/" + libFilename;
 
-            if (activeVmInstance != null) {
-                VmManager.getInstance(context).markRunning(
-                        activeVmInstance.getVmId(), 0L, getMachine().getMemory());
+            nativeHandleId = nativeCreateInstance(vmId);
+            if (nativeHandleId <= 0L) {
+                throw new IllegalStateException("Could not reserve a native QEMU instance handle.");
             }
+            activeNativeHandleId = nativeHandleId;
+            vmManager.markRunning(vmId, nativeHandleId, getMachine().getMemory());
+            runtimeMarkedRunning = true;
 
-            res = start(Config.storagedir, LimboApplication.getBasefileDir(),
-                    libFilename, libPath, Config.SDLHintScale, params);
+            res = nativeStartInstance(nativeHandleId,
+                    Config.storagedir,
+                    LimboApplication.getBasefileDir(),
+                    libFilename,
+                    libPath,
+                    Config.SDLHintScale,
+                    params,
+                    activeVmInstance.getProfile().toEnvArray());
+
+            if (res == null || !"VM shutdown".equals(res)) {
+                vmManager.markStopped(vmId, -1, res != null ? res : "Native QEMU returned no status.");
+            } else {
+                vmManager.markStopped(vmId, 0, null);
+            }
+            runtimeMarkedRunning = false;
         } catch (Exception ex) {
-            ToastUtils.toastLong(LimboApplication.getInstance(), ex.getMessage());
+            if (runtimeMarkedRunning && vmManager != null && vmId != null) {
+                vmManager.markStopped(vmId, -1, ex.getMessage());
+            }
+            ToastUtils.toastLong(LimboApplication.getInstance(),
+                    ex.getMessage() != null ? ex.getMessage() : "VM startup failed.");
             return ex.getMessage();
+        } finally {
+            if (nativeHandleId > 0L) {
+                nativeDestroyInstance(nativeHandleId);
+            }
+            activeNativeHandleId = -1L;
         }
         return res;
     }
@@ -883,7 +918,14 @@ private String getQemuLibrary() {
                 } else {
                     //XXX: Qmp command only halts the VM but doesn't exit so we use force close
 //            QmpClient.sendCommand(QmpClient.powerDown());
-                    stop(restart);
+                    long handleId = activeNativeHandleId;
+                    if (handleId > 0L) {
+                        String stopResult = nativeStopInstance(handleId, 0);
+                        Log.i(TAG, "Native QEMU stop request: " + stopResult);
+                    } else {
+                        // Backward-compatible fallback if the legacy launcher owns the VM.
+                        stop(restart);
+                    }
                 }
             }
         }).start();
