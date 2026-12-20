@@ -1,6 +1,9 @@
 name: Phase 3 Backend Verification (No APK)
 
 on:
+  push:
+    branches:
+      - phase3-qemu-sdl-actions
   workflow_dispatch:
     inputs:
       verification_note:
