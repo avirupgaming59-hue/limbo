@@ -67,16 +67,19 @@ public class KeystoreCredentialStore {
         }
         byte[] plaintext = secretValue.getBytes(StandardCharsets.UTF_8);
         if (plaintext.length > MAX_CREDENTIAL_BYTES) {
+            Arrays.fill(plaintext, (byte) 0);
             return false;
         }
+        byte[] iv = null;
+        byte[] ciphertext = null;
         String safeVmId = PathSecurity.sanitizeVmId(vmId);
         try {
             SecretKey key = getOrCreateKey();
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.ENCRYPT_MODE, key);
             cipher.updateAAD(buildAad(safeVmId));
-            byte[] iv = cipher.getIV();
-            byte[] ciphertext = cipher.doFinal(plaintext);
+            iv = cipher.getIV();
+            ciphertext = cipher.doFinal(plaintext);
             String encoded = FORMAT_V2
                     + ":"
                     + Base64.encodeToString(iv, Base64.NO_WRAP)
@@ -88,6 +91,12 @@ public class KeystoreCredentialStore {
             return false;
         } finally {
             Arrays.fill(plaintext, (byte) 0);
+            if (iv != null) {
+                Arrays.fill(iv, (byte) 0);
+            }
+            if (ciphertext != null) {
+                Arrays.fill(ciphertext, (byte) 0);
+            }
         }
     }
 
