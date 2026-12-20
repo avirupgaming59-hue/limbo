@@ -42,9 +42,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git diff --check
           git fetch origin master --depth=1
           base="$(git merge-base origin/master HEAD)"
+          git diff --check "$base" HEAD
           git diff --exit-code "$base" HEAD -- \
             ':(glob)**/src/main/res/**' \
             ':(glob)**/*.xml' \
@@ -105,6 +105,7 @@ jobs:
             limbo-android-lib/src/main/java/com/max2idea/android/limbo/vm/VmInstance.java \
             limbo-android-lib/src/main/java/com/max2idea/android/limbo/vm/VmRuntimeController.java \
             limbo-android-lib/src/main/java/com/max2idea/android/limbo/vm/VmRuntimePresets.java \
+            limbo-android-lib/src/test/java/com/max2idea/android/limbo/vm/VmRuntimePresetsTest.java \
             > artifacts/source_sha256sums.txt
 
           {
