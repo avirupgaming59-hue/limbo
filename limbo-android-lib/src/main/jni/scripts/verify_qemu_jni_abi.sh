@@ -34,6 +34,9 @@ require_contains "${JNI_C}" 'typedef int (*qemu_main_loop_t)(void);'
 require_contains "${JNI_C}" 'typedef void (*qemu_cleanup_t)(int status);'
 require_contains "${JNI_C}" 'int qemu_status = qemu_main_loop();'
 require_contains "${JNI_C}" 'qemu_cleanup(qemu_status);'
+require_contains "${JNI_C}" 'static int64_t g_qemu_active_instance_id = 0;'
+require_contains "${JNI_C}" 'only one in-process system VM is supported.'
+require_contains "${JNI_C}" 'Refusing to destroy active QEMU VM handle'
 
 # Java declarations, C exports, and the native header must expose the same methods.
 for method in nativeCreateInstance nativeStartInstance nativeStopInstance nativeDestroyInstance; do
