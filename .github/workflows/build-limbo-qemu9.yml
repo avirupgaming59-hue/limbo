@@ -1,31 +1,31 @@
 name: Build Limbo QEMU 9 (Android ARM64)
 
 on:
-  push:
-    branches: [ main, master, "upgrade/**" ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
     inputs:
       qemu_version:
-        description: "QEMU version to fetch and build (e.g. 9.1.2 or 10.0.0)"
+        description: "Pinned official upstream QEMU version"
         required: true
+        type: choice
+        options: ["9.1.2"]
         default: "9.1.2"
       qemu_sha256:
-        description: "Verified SHA-256 checksum of official qemu-<version>.tar.xz"
+        description: "Official QEMU 9.1.2 tarball SHA-256"
         required: true
-        default: ""
-      abi_list:
-        description: "Comma-separated ABIs to build"
-        required: true
-        default: "arm64-v8a"
+        default: "19fd9d7535a54d6e044e186402aa3b3b1bdfa87c392ec8884855592c8510c96f"
       headless_only:
-        description: "Build headless QEMU (strip SDL/VNC/audio)"
+        description: "Build headless variant (SDL display will be disabled)"
         required: true
-        default: "false"
-
+        type: boolean
+        default: false
 permissions:
   contents: read
+
+concurrency:
+  group: limbo-qemu-arm64
+  cancel-in-progress: true
+
+timeout-minutes: 60
 
 jobs:
   verify-ui-and-jvm-tests:
@@ -43,9 +43,11 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@417ae3ccd767c252f566141acee6f3d324771770 # v4.4.2
+        with:
+          gradle-version: "9.3.1"
 
       - name: Run JVM unit tests
-        run: ./gradlew --no-daemon :limbo-android-lib:testDebugUnitTest
+        run: gradle --no-daemon :limbo-android-lib:testDebugUnitTest
 
       - name: Build Android debug APKs (Java/Android layer)
         run: ./gradlew --no-daemon :limbo-android-arm:assembleDebug :limbo-android-x86:assembleDebug
@@ -98,13 +100,13 @@ jobs:
 
       - name: Build QEMU & JNI native libraries
         env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
           QEMU_VERSION: ${{ inputs.qemu_version || '9.1.2' }}
           QEMU_SHA256: ${{ inputs.qemu_sha256 }}
           TARGET_ABI: ${{ matrix.abi }}
           USE_HEADLESS: ${{ inputs.headless_only || 'false' }}
           STRICT_CHECKSUM: "1"
         run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           chmod +x limbo-android-lib/src/main/jni/scripts/build_qemu_android.sh
           ./limbo-android-lib/src/main/jni/scripts/build_qemu_android.sh
 
@@ -115,7 +117,7 @@ jobs:
       - name: Generate SHA256SUMS manifest
         run: |
           mkdir -p artifacts
-          find limbo-android-*/build/outputs/apk -name '*.apk' -print0 | sort -z | xargs -0 sha256sum > artifacts/SHA256SUMS
+          find limbo-android-arm/build/outputs/apk -name '*.apk' -print0 | sort -z | xargs -0 sha256sum > artifacts/SHA256SUMS
           cat artifacts/SHA256SUMS
 
       - name: Upload native build artifacts and APKs
