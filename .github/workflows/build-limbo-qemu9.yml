@@ -81,6 +81,8 @@ jobs:
             limbo-android-lib/src/main/jni/limbo/vm-executor-jni.h \
             limbo-android-lib/src/main/jni/scripts/build_qemu_android.sh \
             limbo-android-lib/src/main/jni/scripts/verify_qemu_jni_abi.sh \
+            limbo-android-lib/src/main/jni/patches/qemu-9.1.2-limbo-shared-library.patch \
+            limbo-android-lib/build.gradle \
             limbo-android-lib/src/main/java/com/max2idea/android/limbo/jni/VMExecutor.java \
             limbo-android-lib/src/main/java/com/max2idea/android/limbo/security/KeystoreCredentialStore.java \
             limbo-android-lib/src/main/java/com/max2idea/android/limbo/vm/VmManager.java \
