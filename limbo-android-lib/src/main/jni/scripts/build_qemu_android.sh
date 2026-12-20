@@ -37,7 +37,7 @@ if [[ -z "${ANDROID_NDK_HOME}" || ! -d "${ANDROID_NDK_HOME}" ]]; then
     exit 1
 fi
 
-for tool in curl tar meson ninja cmake python3 sha256sum pkg-config; do
+for tool in curl tar patch meson ninja cmake python3 sha256sum pkg-config; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
         echo "ERROR: Missing required host build tool: ${tool}" >&2
         exit 1
@@ -108,6 +108,22 @@ fi
 QEMU_SRC="${SRC_DIR}/qemu-${QEMU_VERSION}"
 if [[ ! -d "${QEMU_SRC}" ]]; then
     tar -xJf "${TARBALL}" -C "${SRC_DIR}"
+fi
+
+# Apply the version-pinned upstream Meson patch that links the AArch64 system
+# emulator object graph into the shared library required by the JNI dlopen bridge.
+LIMBO_QEMU_PATCH="${SCRIPT_DIR}/../patches/qemu-9.1.2-limbo-shared-library.patch"
+if [[ ! -f "${LIMBO_QEMU_PATCH}" ]]; then
+    echo "ERROR: Missing QEMU 9.1.2 Limbo shared-library patch: ${LIMBO_QEMU_PATCH}" >&2
+    exit 1
+fi
+if ! grep -Fq "option('limbo_android_shared'" "${QEMU_SRC}/meson_options.txt"; then
+    patch --directory "${QEMU_SRC}" --strip=1 --forward < "${LIMBO_QEMU_PATCH}"
+fi
+if ! grep -Fq "limbo_android_shared" "${QEMU_SRC}/meson_options.txt" \
+        || ! grep -Fq "shared_library(exe_name, [])" "${QEMU_SRC}/meson.build"; then
+    echo "ERROR: QEMU 9.1.2 Limbo shared-library patch did not apply completely." >&2
+    exit 1
 fi
 
 QEMU_FLAGS=(
@@ -194,14 +210,33 @@ mkdir -p "${WORK_DIR}/qemu-build"
     "${QEMU_SRC}/configure" "${QEMU_FLAGS[@]}"
 )
 
-echo "[4/5] Building QEMU + qemu-img with ${BUILD_THREADS} threads..."
+# Reconfigure Meson after QEMU's standard configure step. This toggles a
+# version-pinned target definition; it does not replace or rename an executable.
+meson configure "${WORK_DIR}/qemu-build" -Dlimbo_android_shared=true
+
+echo "[4/5] Building QEMU JNI shared library + qemu-img with ${BUILD_THREADS} threads..."
 ninja -C "${WORK_DIR}/qemu-build" -j "${BUILD_THREADS}"
 
-QEMU_BINARY="$(find "${WORK_DIR}/qemu-build" -maxdepth 4 -type f -name "qemu-system-aarch64" -perm -u+x -print -quit)"
-if [[ -z "${QEMU_BINARY}" ]]; then
-    echo "ERROR: QEMU build completed without an executable qemu-system-aarch64 output." >&2
+QEMU_LIBRARY="$(find "${WORK_DIR}/qemu-build" -maxdepth 4 -type f -name "libqemu-system-aarch64.so" -print -quit)"
+if [[ -z "${QEMU_LIBRARY}" ]]; then
+    echo "ERROR: QEMU build did not produce libqemu-system-aarch64.so from upstream objects." >&2
     exit 1
 fi
+
+# The Android JNI bridge calls these symbols via dlsym. Fail before packaging
+# if the shared target did not export the lifecycle and stop/reset APIs.
+LLVM_NM="${NDK_TOOLCHAIN}/bin/llvm-nm"
+if [[ ! -x "${LLVM_NM}" ]]; then
+    echo "ERROR: Android NDK llvm-nm is unavailable at ${LLVM_NM}." >&2
+    exit 1
+fi
+DYNAMIC_SYMBOLS="$("${LLVM_NM}" -D "${QEMU_LIBRARY}")"
+for symbol in qemu_init qemu_main_loop qemu_cleanup qemu_system_shutdown_request qemu_system_reset_request; do
+    if ! grep -Eq "[[:space:]][TtWw][[:space:]]${symbol}$" <<< "${DYNAMIC_SYMBOLS}"; then
+        echo "ERROR: QEMU shared library does not export JNI-required symbol: ${symbol}" >&2
+        exit 1
+    fi
+done
 
 echo "[5/5] Building liblimbo.so and libcompat-limbo.so via CMake..."
 CMAKE_BUILD_DIR="${WORK_DIR}/cmake-build"
@@ -213,14 +248,30 @@ cmake -S "${JNI_ROOT}" -B "${CMAKE_BUILD_DIR}" \
     -DLIMBO_HEADLESS="$( [[ "${USE_HEADLESS}" == "true" ]] && echo ON || echo OFF )"
 cmake --build "${CMAKE_BUILD_DIR}" -j "${BUILD_THREADS}"
 LIBLIMBO_BINARY="$(find "${CMAKE_BUILD_DIR}" -type f -name "liblimbo.so" -print -quit)"
-if [[ -z "${LIBLIMBO_BINARY}" ]]; then
-    echo "ERROR: CMake completed without producing liblimbo.so." >&2
+LIBCOMPAT_BINARY="$(find "${CMAKE_BUILD_DIR}" -type f -name "libcompat-limbo.so" -print -quit)"
+if [[ -z "${LIBLIMBO_BINARY}" || -z "${LIBCOMPAT_BINARY}" ]]; then
+    echo "ERROR: CMake did not produce both liblimbo.so and libcompat-limbo.so." >&2
     exit 1
 fi
 
-# QEMU's upstream Meson target is an executable, not the shared object expected
-# by the current Android JNI dlopen() bridge. Keep this artifact classified as
-# an executable; never rename/copy it to libqemu-system-aarch64.so.
+# Stage generated ABI libraries outside the source tree. Gradle's jniLibs source
+# set consumes this directory during the later, explicitly requested APK phase.
+JNI_LIBS_DIR="${OUT_DIR}/jniLibs/${BUILD_HOST}"
+mkdir -p "${JNI_LIBS_DIR}"
+cp -f "${QEMU_LIBRARY}" "${JNI_LIBS_DIR}/"
+cp -f "${LIBLIMBO_BINARY}" "${JNI_LIBS_DIR}/"
+cp -f "${LIBCOMPAT_BINARY}" "${JNI_LIBS_DIR}/"
+
+if [[ "${USE_HEADLESS}" != "true" ]]; then
+    SDL2_LIBDIR="$(pkg-config --variable=libdir sdl2)"
+    SDL2_LIBRARY="${SDL2_LIBDIR}/libSDL2.so"
+    if [[ ! -f "${SDL2_LIBRARY}" ]]; then
+        echo "ERROR: SDL2 was detected by pkg-config but libSDL2.so is missing: ${SDL2_LIBRARY}" >&2
+        exit 1
+    fi
+    cp -f "${SDL2_LIBRARY}" "${JNI_LIBS_DIR}/"
+fi
+
 # Write toolchain and source provenance manifest
 {
     echo "qemu_version=${QEMU_VERSION}"
@@ -228,9 +279,11 @@ fi
     echo "qemu_tarball_sha256=${ACTUAL_SHA256}"
     echo "build_host_abi=${BUILD_HOST}"
     echo "build_guest=${BUILD_GUEST}"
-    echo "qemu_binary=${QEMU_BINARY}"
-    echo "qemu_binary_sha256=$(sha256sum "${QEMU_BINARY}" | awk '{print $1}')"
+    echo "qemu_shared_library=${QEMU_LIBRARY}"
+    echo "qemu_shared_library_sha256=$(sha256sum "${QEMU_LIBRARY}" | awk '{print $1}')"
     echo "limbo_jni_library=${LIBLIMBO_BINARY}"
+    echo "compat_library=${LIBCOMPAT_BINARY}"
+    echo "jni_libs_output=${JNI_LIBS_DIR}"
     echo "android_api=${API_LEVEL}"
     echo "headless=${USE_HEADLESS}"
     echo "sdl_enabled=$([[ "${USE_HEADLESS}" == "false" ]] && echo true || echo false)"
@@ -243,6 +296,6 @@ fi
     echo "build_timestamp_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "${TOOLCHAIN_MANIFEST}"
 
-echo "Native build complete (QEMU executable + Limbo JNI library)."
-echo "NOTE: QEMU executable is not yet linked into the JNI dlopen() interface."
+echo "Native build complete (QEMU JNI shared library + Limbo JNI libraries)."
+echo "JNI libraries staged at ${JNI_LIBS_DIR}"
 echo "Manifest written to ${TOOLCHAIN_MANIFEST}"
