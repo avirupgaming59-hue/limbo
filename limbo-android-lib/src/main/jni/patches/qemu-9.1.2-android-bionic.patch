@@ -1,0 +1,78 @@
+--- a/fsdev/9p-marshal.h
++++ b/fsdev/9p-marshal.h
+@@ -59,11 +59,11 @@
+     uint64_t st_blksize;
+     uint64_t st_blocks;
+     uint64_t st_atime_sec;
+-    uint64_t st_atime_nsec;
++    uint64_t st_atime_nsec_;
+     uint64_t st_mtime_sec;
+-    uint64_t st_mtime_nsec;
++    uint64_t st_mtime_nsec_;
+     uint64_t st_ctime_sec;
+-    uint64_t st_ctime_nsec;
++    uint64_t st_ctime_nsec_;
+     uint64_t st_btime_sec;
+     uint64_t st_btime_nsec;
+     uint64_t st_gen;
+--- a/fsdev/9p-iov-marshal.c
++++ b/fsdev/9p-iov-marshal.c
+@@ -270,11 +270,11 @@
+                                       statp->st_nlink, statp->st_rdev,
+                                       statp->st_size, statp->st_blksize,
+                                       statp->st_blocks, statp->st_atime_sec,
+-                                      statp->st_atime_nsec,
++                                      statp->st_atime_nsec_,
+                                       statp->st_mtime_sec,
+-                                      statp->st_mtime_nsec,
++                                      statp->st_mtime_nsec_,
+                                       statp->st_ctime_sec,
+-                                      statp->st_ctime_nsec,
++                                      statp->st_ctime_nsec_,
+                                       statp->st_btime_sec,
+                                       statp->st_btime_nsec, statp->st_gen,
+                                       statp->st_data_version);
+--- a/hw/9pfs/9p.c
++++ b/hw/9pfs/9p.c
+@@ -1347,13 +1347,13 @@
+     v9lstat->st_mtime_sec = stbuf->st_mtime;
+     v9lstat->st_ctime_sec = stbuf->st_ctime;
+ #ifdef CONFIG_DARWIN
+-    v9lstat->st_atime_nsec = stbuf->st_atimespec.tv_nsec;
+-    v9lstat->st_mtime_nsec = stbuf->st_mtimespec.tv_nsec;
+-    v9lstat->st_ctime_nsec = stbuf->st_ctimespec.tv_nsec;
++    v9lstat->st_atime_nsec_ = stbuf->st_atimespec.tv_nsec;
++    v9lstat->st_mtime_nsec_ = stbuf->st_mtimespec.tv_nsec;
++    v9lstat->st_ctime_nsec_ = stbuf->st_ctimespec.tv_nsec;
+ #else
+-    v9lstat->st_atime_nsec = stbuf->st_atim.tv_nsec;
+-    v9lstat->st_mtime_nsec = stbuf->st_mtim.tv_nsec;
+-    v9lstat->st_ctime_nsec = stbuf->st_ctim.tv_nsec;
++    v9lstat->st_atime_nsec_ = stbuf->st_atim.tv_nsec;
++    v9lstat->st_mtime_nsec_ = stbuf->st_mtim.tv_nsec;
++    v9lstat->st_ctime_nsec_ = stbuf->st_ctim.tv_nsec;
+ #endif
+     /* Currently we only support BASIC fields in stat */
+     v9lstat->st_result_mask = P9_STATS_BASIC;
+--- a/backends/hostmem-shm.c
++++ b/backends/hostmem-shm.c
+@@ -25,6 +25,11 @@
+ static bool
+ shm_backend_memory_alloc(HostMemoryBackend *backend, Error **errp)
+ {
++#ifdef __ANDROID__
++    error_setg(errp, "POSIX shm_open memory backend is unavailable on Android Bionic; "
++                     "use memory-backend-memfd or memory-backend-file");
++    return false;
++#else
+     g_autoptr(GString) shm_name = g_string_new(NULL);
+     g_autofree char *backend_name = NULL;
+     uint32_t ram_flags;
+@@ -89,6 +94,7 @@
+     return memory_region_init_ram_from_fd(&backend->mr, OBJECT(backend),
+                                               backend_name, backend->size,
+                                               ram_flags, fd, 0, errp);
++#endif
+ }
+ 
+ static void

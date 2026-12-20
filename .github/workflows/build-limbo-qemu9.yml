@@ -1,26 +1,34 @@
-name: Build Limbo QEMU 9 (Android ARM64)
+name: Limbo Phase 3 — QEMU 9.1.2 & SDL2 Native Verification
 
 on:
   push:
-    branches: [ main, master, "upgrade/**" ]
+    branches: [ main, master, "upgrade/**", "phase3-qemu-sdl-actions" ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, "phase3-qemu-sdl-actions" ]
   workflow_dispatch:
     inputs:
       qemu_version:
-        description: "QEMU version to fetch and build (e.g. 9.1.2 or 10.0.0)"
+        description: "Official QEMU version (pinned to 9.1.2)"
         required: true
         default: "9.1.2"
       qemu_sha256:
-        description: "Verified SHA-256 checksum of official qemu-<version>.tar.xz"
+        description: "Pinned SHA-256 checksum of official qemu-9.1.2.tar.xz"
         required: true
-        default: ""
+        default: "19fd9d7535a54d6e044e186402aa3b3b1bdfa87c392ec8884855592c8510c96f"
+      sdl2_version:
+        description: "Official SDL2 version (pinned to 2.0.8)"
+        required: true
+        default: "2.0.8"
+      sdl2_sha256:
+        description: "Pinned SHA-256 checksum of official SDL2-2.0.8.tar.gz"
+        required: true
+        default: "edc77c57308661d576e843344d8638e025a7818bff73f8fbfab09c3c5fd092ec"
       abi_list:
-        description: "Comma-separated ABIs to build"
+        description: "Android ABI to build"
         required: true
         default: "arm64-v8a"
       headless_only:
-        description: "Build headless QEMU (strip SDL/VNC/audio)"
+        description: "Build headless QEMU without SDL2"
         required: true
         default: "false"
 
@@ -28,8 +36,8 @@ permissions:
   contents: read
 
 jobs:
-  verify-ui-and-jvm-tests:
-    name: Verify UI Integrity & JVM Unit Tests
+  verify-static-and-jvm:
+    name: Static JNI ABI, UI Integrity & JVM Unit Tests (No APK)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -44,29 +52,44 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@417ae3ccd767c252f566141acee6f3d324771770 # v4.4.2
 
-      - name: Run JVM unit tests
-        run: ./gradlew --no-daemon :limbo-android-lib:testDebugUnitTest
+      - name: Validate shell script syntax
+        run: |
+          bash -n limbo-android-lib/src/main/jni/scripts/build_qemu_deps_android.sh
+          bash -n limbo-android-lib/src/main/jni/scripts/build_qemu_android.sh
+          bash -n limbo-android-lib/src/main/jni/scripts/verify_qemu_jni_abi.sh
 
-      - name: Build Android debug APKs (Java/Android layer)
-        run: ./gradlew --no-daemon :limbo-android-arm:assembleDebug :limbo-android-x86:assembleDebug
-
-      - name: Record resource checksum manifest
+      - name: Run static Java <-> C JNI ABI check
         run: |
           mkdir -p artifacts
-          find limbo-android-*/src/main/res -type f \( -name '*.xml' -o -name '*.png' -o -name '*.jpg' -o -name '*.webp' -o -name '*.ttf' -o -name '*.otf' \) | sort | xargs sha256sum > artifacts/res_hashes.sha256
+          chmod +x limbo-android-lib/src/main/jni/scripts/verify_qemu_jni_abi.sh
+          ./limbo-android-lib/src/main/jni/scripts/verify_qemu_jni_abi.sh \
+            --java limbo-android-lib/src/main/java/com/max2idea/android/limbo/jni/VMExecutor.java \
+            --jni limbo-android-lib/src/main/jni/limbo/vm-executor-jni.c \
+            --report artifacts/static-jni-abi-report.txt
 
-      - name: Upload JVM test results and resource manifest
+      - name: Compile library and run JVM unit tests (no APK/AAB)
+        run: ./gradlew --no-daemon :limbo-android-lib:compileDebugJavaWithJavac :limbo-android-lib:testDebugUnitTest
+
+      - name: Record UI resource and SDL Java wrapper SHA-256 manifests
+        run: |
+          mkdir -p artifacts
+          find limbo-android-*/src/main/res -type f | sort | xargs sha256sum > artifacts/res_hashes.sha256
+          find limbo-android-lib/src/main/java/org/libsdl/app -type f -name '*.java' | sort | xargs sha256sum > artifacts/sdl_java_hashes.sha256
+
+      - name: Upload static verification reports
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: jvm-verification-artifacts
+          name: phase3-static-jvm-reports
           path: |
             limbo-android-lib/build/reports/tests/testDebugUnitTest/
+            artifacts/static-jni-abi-report.txt
             artifacts/res_hashes.sha256
+            artifacts/sdl_java_hashes.sha256
 
-  build-native-qemu:
-    name: Build Native QEMU (${{ inputs.qemu_version || '9.1.2' }})
+  build-native-qemu-sdl2:
+    name: Build Native QEMU 9.1.2 & SDL2 2.0.8 (arm64-v8a, No APK)
     runs-on: ubuntu-24.04
-    needs: verify-ui-and-jvm-tests
+    needs: verify-static-and-jvm
     if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
@@ -86,8 +109,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build meson pkg-config python3 python3-pip \
-            flex bison xz-utils curl ca-certificates
+            cmake ninja-build meson pkg-config python3 python3-pip python3-venv \
+            flex bison xz-utils bzip2 curl ca-certificates patch gnupg gcc g++
 
       - name: Set up Android SDK & NDK r27c
         uses: android-actions/setup-android@321bc3843366e408341d46d70bc7a6627082610c # v3.2.2
@@ -96,33 +119,53 @@ jobs:
         run: |
           sdkmanager --install "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Build QEMU & JNI native libraries
+      - name: Prepare Meson venv (>=1.3.0) for Android cross-builds
+        run: |
+          python3 -m venv /tmp/meson-venv
+          /tmp/meson-venv/bin/pip install --upgrade "meson>=1.3.0"
+          /tmp/meson-venv/bin/meson --version
+
+      - name: Build Android ARM64 static-PIC QEMU dependencies (zlib, libffi, PCRE2, GLib, pixman, libslirp)
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+          BUILD_HOST: ${{ matrix.abi }}
+          API_LEVEL: "30"
+          STRICT_CHECKSUM: "1"
+          MESON_BIN: /tmp/meson-venv/bin/meson
+          WORK_DIR: ${{ github.workspace }}/limbo-android-lib/src/main/jni/build-qemu-${{ matrix.abi }}
+        run: |
+          chmod +x limbo-android-lib/src/main/jni/scripts/build_qemu_deps_android.sh
+          ./limbo-android-lib/src/main/jni/scripts/build_qemu_deps_android.sh
+
+      - name: Build SDL2, QEMU 9.1.2, Limbo JNI & verify ELF/symbols/DT_NEEDED
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
           QEMU_VERSION: ${{ inputs.qemu_version || '9.1.2' }}
-          QEMU_SHA256: ${{ inputs.qemu_sha256 }}
-          TARGET_ABI: ${{ matrix.abi }}
+          QEMU_SHA256: ${{ inputs.qemu_sha256 || '19fd9d7535a54d6e044e186402aa3b3b1bdfa87c392ec8884855592c8510c96f' }}
+          SDL2_VERSION: ${{ inputs.sdl2_version || '2.0.8' }}
+          SDL2_SHA256: ${{ inputs.sdl2_sha256 || 'edc77c57308661d576e843344d8638e025a7818bff73f8fbfab09c3c5fd092ec' }}
+          BUILD_HOST: ${{ matrix.abi }}
+          API_LEVEL: "30"
           USE_HEADLESS: ${{ inputs.headless_only || 'false' }}
           STRICT_CHECKSUM: "1"
+          SKIP_DEPS_BUILD: "1"
+          MESON_BIN: /tmp/meson-venv/bin/meson
+          WORK_DIR: ${{ github.workspace }}/limbo-android-lib/src/main/jni/build-qemu-${{ matrix.abi }}
+          DEPS_PREFIX: ${{ github.workspace }}/limbo-android-lib/src/main/jni/build-qemu-${{ matrix.abi }}/deps-${{ matrix.abi }}
         run: |
           chmod +x limbo-android-lib/src/main/jni/scripts/build_qemu_android.sh
+          chmod +x limbo-android-lib/src/main/jni/scripts/verify_qemu_jni_abi.sh
           ./limbo-android-lib/src/main/jni/scripts/build_qemu_android.sh
 
-      - name: Assemble APKs with bundled native libraries
-        run: |
-          ./gradlew --no-daemon :limbo-android-arm:assembleDebug :limbo-android-x86:assembleDebug
-
-      - name: Generate SHA256SUMS manifest
-        run: |
-          mkdir -p artifacts
-          find limbo-android-*/build/outputs/apk -name '*.apk' -print0 | sort -z | xargs -0 sha256sum > artifacts/SHA256SUMS
-          cat artifacts/SHA256SUMS
-
-      - name: Upload native build artifacts and APKs
+      - name: Upload native shared libraries, logs, ABI report, and provenance (NO APK)
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: limbo-qemu-${{ inputs.qemu_version || '9.1.2' }}-${{ matrix.abi }}
+          name: limbo-native-qemu-9.1.2-${{ matrix.abi }}
           path: |
-            limbo-android-*/build/outputs/apk/**/*.apk
-            artifacts/SHA256SUMS
-            build/qemu-android/toolchain-manifest.txt
+            limbo-android-lib/src/main/jni/build-qemu-${{ matrix.abi }}/out/jniLibs/
+            limbo-android-lib/src/main/jni/build-qemu-${{ matrix.abi }}/out/logs/
+            limbo-android-lib/src/main/jni/build-qemu-${{ matrix.abi }}/out/abi-verify-report.txt
+            limbo-android-lib/src/main/jni/build-qemu-${{ matrix.abi }}/out/deps-manifest.txt
+            limbo-android-lib/src/main/jni/build-qemu-${{ matrix.abi }}/out/SHA256SUMS
+            limbo-android-lib/src/main/jni/build-qemu-${{ matrix.abi }}/out/toolchain-manifest.txt

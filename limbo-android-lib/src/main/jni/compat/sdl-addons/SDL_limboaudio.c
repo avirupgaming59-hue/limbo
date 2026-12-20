@@ -18,7 +18,9 @@ Copyright (C) Max Kastanas 2012
  */
 
 #include <jni.h>
+#include <stdbool.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include <inttypes.h>
 #include <math.h>
@@ -42,15 +44,14 @@ int enableAaudioHighPriority = 0;
 // Make sure you update: 
 // the freq in qemu driver located in qemu/audio/sdlaudio.c with 22050
 // and optionally the buffer frames in qemu/audio/audio.c
-AAudioStreamBuilder *builder;
-AAudioStream *stream;
+AAudioStreamBuilder *builder = NULL;
+AAudioStream *stream = NULL;
 int aaudioBurstFrames;
 int aaudioCapacityFrames;
 int aaudioFrames;
 int aaudioChannels;
 
 // high priority aaudio callback
-short* aaudioBuffer;
 int aaudioBufferStart = 0;
 int aaudioBufferEnd = 0;
 int aaudioBufferSize = 0;
@@ -58,6 +59,7 @@ int aaudioMidBufferSize = 0;
 
 short * aaudioMidBuffer = NULL;
 short * aaudioBuffer = NULL;
+static bool aaudioMutexInitialized = false;
 
 int aaudioResampleStep = 0;
 int aaudioResampleFrames = 0;
@@ -150,6 +152,7 @@ void createAAudioDevice(int sampleRate, int channelCount, int desiredBufferFrame
 	aaudioFrames = desiredBufferFrames;
 	
     sem_init(&mutex, 0, 1);
+    aaudioMutexInitialized = true;
     printf("Samples: %d\n", aaudioFrames);
     printf("Channels: %d\n", aaudioChannels);
     
@@ -187,7 +190,29 @@ void createAAudioDevice(int sampleRate, int channelCount, int desiredBufferFrame
 }
 
 void destroyAaudioDevice() {
-    sem_destroy(&mutex);
+    if (stream != NULL) {
+        AAudioStream_requestStop(stream);
+        AAudioStream_close(stream);
+        stream = NULL;
+    }
+    if (builder != NULL) {
+        AAudioStreamBuilder_delete(builder);
+        builder = NULL;
+    }
+    if (aaudioMidBuffer != NULL) {
+        free(aaudioMidBuffer);
+        aaudioMidBuffer = NULL;
+    }
+    if (aaudioBuffer != NULL) {
+        free(aaudioBuffer);
+        aaudioBuffer = NULL;
+    }
+    aaudioBufferSize = 0;
+    aaudioMidBufferSize = 0;
+    if (aaudioMutexInitialized) {
+        sem_destroy(&mutex);
+        aaudioMutexInitialized = false;
+    }
 }
 
 int isAaudioBufferEmpty() {
@@ -202,7 +227,7 @@ int batchCount = 0;
 void resampleAaudio() {
     int batch = batchCount++;
     //printf("resampling batch: %d, step: %d, bufferSize: %d\n", batch, aaudioResampleStep, aaudioBufferSize);
-    memset(aaudioBuffer, 0, aaudioBufferSize);
+    memset(aaudioBuffer, 0, (size_t) aaudioBufferSize * sizeof(short));
     int sum = 0; 
     int oldFrame = 0;
     int sampleCount = aaudioDropFrames?1:aaudioResampleStep;

@@ -27,12 +27,24 @@
 
 typedef struct Error Error;
 
+#ifndef LIMBO_SHUTDOWN_CAUSE_HOST_SIGNAL
+/* Must be verified against official QEMU 9.1.2 qapi/run-state.json by verify_qemu_jni_abi.sh */
+#define LIMBO_SHUTDOWN_CAUSE_HOST_SIGNAL 4
+#endif
+
+#ifndef LIMBO_SHUTDOWN_CAUSE_GUEST_RESET
+/* Must be verified against official QEMU 9.1.2 qapi/run-state.json by verify_qemu_jni_abi.sh */
+#define LIMBO_SHUTDOWN_CAUSE_GUEST_RESET 7
+#endif
+
 typedef struct VmNativeHandle {
     int64_t instance_id;
     char vm_id[128];
     void *dl_handle;
     int started;
     int restart_requested;
+    int active_calls;
+    int destroy_pending;
 } VmNativeHandle;
 
 void *loadLib(const char *lib_filename, const char *lib_path_str);
