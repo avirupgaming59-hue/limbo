@@ -129,15 +129,17 @@ public class VmRuntimeController implements Closeable {
     }
 
     public boolean beginStart() {
-        boolean acquired = lifecycleManager.tryAcquireStart(instance, "Starting VM instance");
-        if (acquired) {
-            instance.ensureDirectories();
-            logger.info(VmDiagnosticsLogger.Category.RUNTIME, "Acquired start lock");
-        } else {
-            logger.warn(VmDiagnosticsLogger.Category.RUNTIME,
-                    "Rejected duplicate start while in state " + getState());
+        synchronized (instance) {
+            boolean acquired = lifecycleManager.tryAcquireStart(instance, "Starting VM instance");
+            if (acquired) {
+                instance.ensureDirectories();
+                logger.info(VmDiagnosticsLogger.Category.RUNTIME, "Acquired start lock");
+            } else {
+                logger.warn(VmDiagnosticsLogger.Category.RUNTIME,
+                        "Rejected duplicate start while in state " + getState());
+            }
+            return acquired;
         }
-        return acquired;
     }
 
     public void markRunning(long nativeHandleId, int allocatedRamMB) {
