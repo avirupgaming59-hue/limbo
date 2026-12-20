@@ -12,9 +12,9 @@ if [[ "${QEMU_VERSION}" != "9.1.2" ]]; then
     exit 1
 fi
 QEMU_URL="https://download.qemu.org/qemu-${QEMU_VERSION}.tar.xz"
-# Set QEMU_SHA256 from official release digest before running in CI (fail-closed if empty when STRICT_CHECKSUM=1).
-QEMU_SHA256="${QEMU_SHA256:-}"
-STRICT_CHECKSUM="${STRICT_CHECKSUM:-1}"
+# Official QEMU release-manager key, pinned by full primary-key fingerprint.
+QEMU_SIGNING_KEY_FINGERPRINT="CEACC9E15534EBABB82D3FA03353C9CEF108B584"
+QEMU_SHA256="${QEMU_SHA256:-}" # Optional additional digest pin.
 
 BUILD_HOST="${BUILD_HOST:-arm64-v8a}"
 BUILD_GUEST="${BUILD_GUEST:-aarch64-softmmu}"
@@ -37,7 +37,7 @@ if [[ -z "${ANDROID_NDK_HOME}" || ! -d "${ANDROID_NDK_HOME}" ]]; then
     exit 1
 fi
 
-for tool in curl tar patch meson ninja cmake python3 sha256sum pkg-config; do
+for tool in curl tar patch gpg meson ninja cmake python3 sha256sum pkg-config; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
         echo "ERROR: Missing required host build tool: ${tool}" >&2
         exit 1
@@ -119,18 +119,35 @@ if [[ ! -f "${TARBALL}" ]]; then
     curl --fail --location --retry 3 --output "${TARBALL}" "${QEMU_URL}"
 fi
 
-ACTUAL_SHA256="$(sha256sum "${TARBALL}" | awk '{print $1}')"
-echo "[2/5] Verifying SHA-256 digest of QEMU ${QEMU_VERSION}: ${ACTUAL_SHA256}"
-if [[ -n "${QEMU_SHA256}" ]]; then
-    if [[ "${ACTUAL_SHA256}" != "${QEMU_SHA256}" ]]; then
-        echo "ERROR: SHA-256 mismatch! Expected ${QEMU_SHA256}, got ${ACTUAL_SHA256}" >&2
-        exit 1
-    fi
-elif [[ "${STRICT_CHECKSUM}" == "1" ]]; then
-    echo "ERROR: QEMU_SHA256 must be pinned when STRICT_CHECKSUM=1." >&2
+QEMU_SIGNATURE="${TARBALL}.sig"
+if [[ ! -f "${QEMU_SIGNATURE}" ]]; then
+    echo "[2/5] Downloading official QEMU detached signature..."
+    curl --fail --location --retry 3 --output "${QEMU_SIGNATURE}" "${QEMU_URL}.sig"
+fi
+
+GNUPGHOME="${WORK_DIR}/gnupg"
+mkdir -p "${GNUPGHOME}"
+chmod 700 "${GNUPGHOME}"
+gpg --homedir "${GNUPGHOME}" --batch \
+    --keyserver hkps://keys.openpgp.org \
+    --recv-keys "${QEMU_SIGNING_KEY_FINGERPRINT}"
+
+IMPORTED_FINGERPRINT="$(gpg --homedir "${GNUPGHOME}" --batch --with-colons \
+    --fingerprint "${QEMU_SIGNING_KEY_FINGERPRINT}" \
+    | awk -F: '$1 == "fpr" { print toupper($10); exit }')"
+if [[ "${IMPORTED_FINGERPRINT}" != "${QEMU_SIGNING_KEY_FINGERPRINT}" ]]; then
+    echo "ERROR: Imported QEMU signing key fingerprint mismatch." >&2
     exit 1
-else
-    echo "WARN: Proceeding without pinned QEMU_SHA256 (STRICT_CHECKSUM=0)." >&2
+fi
+
+echo "[2/5] Verifying official QEMU ${QEMU_VERSION} release signature..."
+gpg --homedir "${GNUPGHOME}" --batch --verify "${QEMU_SIGNATURE}" "${TARBALL}"
+
+ACTUAL_SHA256="$(sha256sum "${TARBALL}" | awk '{print $1}')"
+echo "Verified QEMU ${QEMU_VERSION} SHA-256: ${ACTUAL_SHA256}"
+if [[ -n "${QEMU_SHA256}" && "${ACTUAL_SHA256}" != "${QEMU_SHA256}" ]]; then
+    echo "ERROR: Optional SHA-256 pin mismatch. Expected ${QEMU_SHA256}, got ${ACTUAL_SHA256}" >&2
+    exit 1
 fi
 
 QEMU_SRC="${SRC_DIR}/qemu-${QEMU_VERSION}"
