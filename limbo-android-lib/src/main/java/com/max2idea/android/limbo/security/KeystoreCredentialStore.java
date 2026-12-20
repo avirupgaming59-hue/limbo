@@ -120,23 +120,28 @@ public class KeystoreCredentialStore {
             int ciphertextIndex = version2 ? 2 : 1;
             byte[] iv = Base64.decode(parts[ivIndex], Base64.NO_WRAP);
             byte[] ciphertext = Base64.decode(parts[ciphertextIndex], Base64.NO_WRAP);
-            if (iv.length != GCM_IV_BYTES || ciphertext.length < GCM_TAG_BITS / 8
-                    || ciphertext.length > MAX_CREDENTIAL_BYTES + GCM_TAG_BITS / 8) {
-                return null;
-            }
-            SecretKey key = getOrCreateKey();
-            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
-            // Version 1 records remain readable for backward compatibility. New records
-            // authenticate the VM identifier so ciphertext cannot be moved between VMs.
-            if (version2) {
-                cipher.updateAAD(buildAad(safeVmId));
-            }
-            byte[] plaintext = cipher.doFinal(ciphertext);
             try {
-                return new String(plaintext, StandardCharsets.UTF_8);
+                if (iv.length != GCM_IV_BYTES || ciphertext.length < GCM_TAG_BITS / 8
+                        || ciphertext.length > MAX_CREDENTIAL_BYTES + GCM_TAG_BITS / 8) {
+                    return null;
+                }
+                SecretKey key = getOrCreateKey();
+                Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+                cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
+                // Version 1 records remain readable for backward compatibility. New records
+                // authenticate the VM identifier so ciphertext cannot be moved between VMs.
+                if (version2) {
+                    cipher.updateAAD(buildAad(safeVmId));
+                }
+                byte[] plaintext = cipher.doFinal(ciphertext);
+                try {
+                    return new String(plaintext, StandardCharsets.UTF_8);
+                } finally {
+                    Arrays.fill(plaintext, (byte) 0);
+                }
             } finally {
-                Arrays.fill(plaintext, (byte) 0);
+                Arrays.fill(iv, (byte) 0);
+                Arrays.fill(ciphertext, (byte) 0);
             }
         } catch (Exception e) {
             Log.e(TAG, "Failed to decrypt SSH credential for VM " + safeVmId + ": " + e.getClass().getSimpleName());
