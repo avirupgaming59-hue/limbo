@@ -210,6 +210,65 @@ public class VmManager {
     }
 
     /**
+     * Force-stops only the targeted VM when explicitly authorized by the user.
+     */
+    public void forceStopSingleVm(String vmId, boolean userAuthorized, String reason) {
+        VmRuntimeController controller = getController(vmId);
+        if (controller == null) {
+            return;
+        }
+        controller.forceStopWithAuthorization(userAuthorized, reason);
+        persistRuntimeStateQuietly(vmId, VmRuntime.State.STOPPED, -9, reason);
+    }
+
+    /**
+     * Returns the vmId currently holding the single process-global QEMU engine slot, or null.
+     */
+    public String getRunningProcessGlobalOwner() {
+        for (VmInstance instance : instances.values()) {
+            if (instance.getRuntime().isActive()) {
+                return instance.getVmId();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Mirrors vm-executor-jni.c g_active_qemu_handle_id: QEMU 9.x uses process-global state,
+     * so two active system VMs cannot safely execute inside the same Android process.
+     */
+    public boolean canStartInCurrentProcess(String candidateVmId) {
+        String safeCandidate = PathSecurity.sanitizeVmId(candidateVmId);
+        String owner = getRunningProcessGlobalOwner();
+        return owner == null || owner.equals(safeCandidate);
+    }
+
+    /**
+     * Responds to Android low-memory trim callbacks by releasing inactive controller caches
+     * without killing or corrupting an active VM session.
+     */
+    public int onTrimMemory(int trimLevel) {
+        int removed = 0;
+        if (trimLevel >= 10 /* TRIM_MEMORY_RUNNING_LOW */ || trimLevel >= 60 /* TRIM_MEMORY_MODERATE */) {
+            List<String> toEvict = new ArrayList<>();
+            for (VmInstance instance : instances.values()) {
+                if (!instance.getRuntime().isActive()) {
+                    toEvict.add(instance.getVmId());
+                }
+            }
+            for (String id : toEvict) {
+                VmRuntimeController ctrl = controllers.remove(id);
+                if (ctrl != null) {
+                    ctrl.close();
+                }
+                instances.remove(id);
+                removed++;
+            }
+        }
+        return removed;
+    }
+
+    /**
      * Reloads stored profiles after process recreation and resets any stale RUNNING/STARTING
      * records to STOPPED so the app never falsely claims a guest is still running.
      */

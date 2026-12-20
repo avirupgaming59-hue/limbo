@@ -12,6 +12,7 @@ qemunew
 build
 # Built application files
 *.apk
+!APk/*.apk
 *.ap_
 
 # Files for the Dalvik VM

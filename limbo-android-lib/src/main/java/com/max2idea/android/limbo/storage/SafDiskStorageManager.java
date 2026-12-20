@@ -6,9 +6,11 @@ package com.max2idea.android.limbo.storage;
 import android.content.Context;
 import android.content.Intent;
 import android.content.UriPermission;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.system.Os;
 import android.system.StructStatVfs;
 
@@ -615,6 +617,18 @@ public class SafDiskStorageManager {
             try {
                 Uri tree = Uri.parse(treeUri);
                 Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+                String[] proj = new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID};
+                try (Cursor c = context.getContentResolver().query(doc, proj, null, null, null)) {
+                    if (c != null && c.moveToFirst()) {
+                        return true;
+                    }
+                }
+            } catch (Exception ignore) {
+                // Fall back to direct descriptor probe for providers that disallow metadata query
+            }
+            try {
+                Uri tree = Uri.parse(treeUri);
+                Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
                 try (ParcelFileDescriptor pfd = context.getContentResolver().openFileDescriptor(doc, "r")) {
                     return pfd != null;
                 }
@@ -625,6 +639,34 @@ public class SafDiskStorageManager {
 
         @Override
         public long getAvailableBytes(String treeUri) {
+            try {
+                Uri tree = Uri.parse(treeUri);
+                String authority = tree.getAuthority();
+                if (authority != null && !authority.isEmpty()) {
+                    String docId = DocumentsContract.getTreeDocumentId(tree);
+                    String rootId = docId != null && docId.contains(":") ? docId.substring(0, docId.indexOf(':')) : docId;
+                    Uri rootUri = DocumentsContract.buildRootsUri(authority);
+                    String[] proj = new String[]{
+                            DocumentsContract.Root.COLUMN_ROOT_ID,
+                            DocumentsContract.Root.COLUMN_AVAILABLE_BYTES
+                    };
+                    try (Cursor c = context.getContentResolver().query(rootUri, proj, null, null, null)) {
+                        if (c != null) {
+                            while (c.moveToNext()) {
+                                String id = c.getString(0);
+                                if (rootId != null && rootId.equals(id) && !c.isNull(1)) {
+                                    long avail = c.getLong(1);
+                                    if (avail >= 0L) {
+                                        return avail;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignore) {
+                // Fall back to fstatvfs when provider does not expose Root.COLUMN_AVAILABLE_BYTES
+            }
             try {
                 Uri tree = Uri.parse(treeUri);
                 Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
@@ -641,11 +683,24 @@ public class SafDiskStorageManager {
 
         @Override
         public long getDocumentSize(String documentUri) {
-            try (ParcelFileDescriptor pfd = context.getContentResolver().openFileDescriptor(Uri.parse(documentUri), "r")) {
-                return pfd == null ? -1L : pfd.getStatSize();
-            } catch (Exception ex) {
-                return -1L;
+            Uri uri = Uri.parse(documentUri);
+            try (ParcelFileDescriptor pfd = context.getContentResolver().openFileDescriptor(uri, "r")) {
+                if (pfd != null) {
+                    long statSize = pfd.getStatSize();
+                    if (statSize >= 0L) {
+                        return statSize;
+                    }
+                }
+            } catch (Exception ignore) {
             }
+            try (Cursor c = context.getContentResolver().query(
+                    uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+                if (c != null && c.moveToFirst() && !c.isNull(0)) {
+                    return c.getLong(0);
+                }
+            } catch (Exception ignore) {
+            }
+            return -1L;
         }
 
         @Override

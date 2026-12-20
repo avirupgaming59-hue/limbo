@@ -15,7 +15,7 @@ set -euo pipefail
 
 # Pinned upstream versions, URLs, and SHA-256 checksums
 ZLIB_VERSION="1.3.1"
-ZLIB_URL="https://zlib.net/zlib-${ZLIB_VERSION}.tar.xz"
+ZLIB_URL="https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.xz"
 ZLIB_SHA256="38ef96b8dfe510d42707d9c781877914792541133e1870841463bfa73f883e32"
 
 LIBFFI_VERSION="3.4.6"

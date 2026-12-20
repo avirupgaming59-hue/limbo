@@ -425,22 +425,25 @@ private String getQemuLibrary() {
 
 
     private void addAccelerationOptions(ArrayList<String> paramsList) {
-
         // XXX: we add the acceleration options after the extra params
         // this is due to QEMU applying the first instance of this option
         // so the extra params cannot override it.
         if (getMachine().getEnableKVM() != 0) {
-            paramsList.add("-enable-kvm");
-        } else {
-            paramsList.add("-accel");
-            String tcgParams = "tcg";
-            if (getMachine().getEnableMTTCG() != 0) {
-                tcgParams += ",thread=multi";
-            } else {
-                tcgParams += ",thread=single";
+            File kvm = new File("/dev/kvm");
+            if (kvm.exists() && kvm.canRead() && kvm.canWrite()) {
+                paramsList.add("-enable-kvm");
+                return;
             }
-            paramsList.add(tcgParams);
+            Log.w(TAG, "KVM requested but /dev/kvm is unavailable on unrooted Android; falling back to TCG.");
         }
+        paramsList.add("-accel");
+        String tcgParams = "tcg";
+        if (getMachine().getEnableMTTCG() != 0) {
+            tcgParams += ",thread=multi";
+        } else {
+            tcgParams += ",thread=single";
+        }
+        paramsList.add(tcgParams);
     }
 
     private String getMachineType() {
@@ -475,21 +478,22 @@ private String getQemuLibrary() {
                 }
                 paramsList.add(netParams);
             } else if (network.equals("tap")) {
-                paramsList.add("tap,vlan=0,ifname=tap0,script=no");
+                Log.w(TAG, "TAP networking requires root and legacy vlan=0 was removed in QEMU 3+; disabling network.");
+                paramsList.add("none");
+                network = "none";
             } else if (network.equals("none")) {
                 paramsList.add("none");
             } else {
                 //Unknown interface
                 paramsList.add("none");
+                network = "none";
             }
         }
 
-        String networkCard = getNicCard();
+        String networkCard = "none".equals(network) ? null : getNicCard();
         if (networkCard != null) {
             paramsList.add("-net");
             String nicParams = "nic";
-            if (network.equals("tap"))
-                nicParams += ",vlan=0";
             if (!networkCard.equals("Default"))
                 nicParams += (",model=" + networkCard);
             paramsList.add(nicParams);

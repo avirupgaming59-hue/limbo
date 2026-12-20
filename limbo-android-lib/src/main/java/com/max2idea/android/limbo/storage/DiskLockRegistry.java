@@ -83,6 +83,28 @@ public class DiskLockRegistry {
         }
     }
 
+    /**
+     * Releases every lock held by {@code ownerId} across all disks (e.g., on VM stop or crash).
+     */
+    public synchronized int releaseAllForOwner(String ownerId) {
+        if (ownerId == null || ownerId.trim().isEmpty()) return 0;
+        String safeOwner = PathSecurity.sanitizeVmId(ownerId);
+        int released = 0;
+        List<String> emptyKeys = new ArrayList<>();
+        for (Map.Entry<String, List<LockEntry>> entry : locksByCanonicalPath.entrySet()) {
+            int before = entry.getValue().size();
+            entry.getValue().removeIf(e -> e.ownerId.equals(safeOwner));
+            released += (before - entry.getValue().size());
+            if (entry.getValue().isEmpty()) {
+                emptyKeys.add(entry.getKey());
+            }
+        }
+        for (String key : emptyKeys) {
+            locksByCanonicalPath.remove(key);
+        }
+        return released;
+    }
+
     public synchronized boolean isLocked(File diskFile) {
         if (diskFile == null) return false;
         List<LockEntry> current = locksByCanonicalPath.get(canonicalKey(diskFile));

@@ -70,8 +70,13 @@ public final class QemuCommandBuilder {
         // Machine, CPU, SMP, RAM
         String machineType = profile.machineType;
         if (machineType != null && !machineType.isEmpty() && !"Default".equalsIgnoreCase(machineType)) {
-            args.add("-machine");
-            args.add(machineType);
+            String machErr = validateMachineType(arch, machineType);
+            if (machErr != null) {
+                errors.add(machErr);
+            } else {
+                args.add("-machine");
+                args.add(machineType);
+            }
         } else if ("arm64".equals(arch)) {
             args.add("-machine");
             args.add("virt");
@@ -249,7 +254,13 @@ public final class QemuCommandBuilder {
             QemuArgParser.ParseResult parsed = QemuArgParser.parse(profile.customQemuArgs, false);
             warnings.addAll(parsed.warnings);
             errors.addAll(parsed.errors);
-            args.addAll(parsed.args);
+            for (String tok : parsed.args) {
+                if ("-enable-kvm".equalsIgnoreCase(tok)) {
+                    warnings.add("-enable-kvm in custom args is overridden to TCG-only on unrooted Android.");
+                    continue;
+                }
+                args.add(tok);
+            }
         }
 
         // Always enforce TCG-only last so extra params cannot sneak in -enable-kvm on unrooted Android
@@ -267,6 +278,28 @@ public final class QemuCommandBuilder {
         return "console=ttyS0,115200";
     }
 
+    public static String validateMachineType(String architecture, String machineType) {
+        String arch = normalizeArch(architecture);
+        String m = machineType == null ? "" : machineType.trim().toLowerCase();
+        if (m.isEmpty() || "default".equals(m)) {
+            return null;
+        }
+        String base = m.contains(",") ? m.substring(0, m.indexOf(',')) : m;
+        if ("arm64".equals(arch)) {
+            if (!"virt".equals(base) && !base.startsWith("virt-")) {
+                return "Unsupported machine type '" + machineType + "' for ARM64. Supported: virt.";
+            }
+            return null;
+        }
+        if ("x86_64".equals(arch) || "x86".equals(arch)) {
+            if (!"pc".equals(base) && !"q35".equals(base) && !base.startsWith("pc-") && !base.startsWith("pc-q35-")) {
+                return "Unsupported machine type '" + machineType + "' for " + arch + ". Supported: q35, pc.";
+            }
+            return null;
+        }
+        return null;
+    }
+
     public static String validateFirmwareArch(String architecture, String firmwarePath) {
         String arch = normalizeArch(architecture);
         String lower = firmwarePath.toLowerCase();
@@ -275,6 +308,33 @@ public final class QemuCommandBuilder {
         }
         if (lower.contains("aavmf") && ("x86".equals(arch) || "x86_64".equals(arch))) {
             return "Firmware mismatch: AAVMF is ARM64 firmware and cannot boot x86/x86_64 guests. Use OVMF.";
+        }
+        return null;
+    }
+
+    public static boolean isUefiFirmwarePath(String firmwarePath) {
+        if (firmwarePath == null) return false;
+        String lower = firmwarePath.toLowerCase();
+        return lower.contains("aavmf") || lower.contains("ovmf") || lower.contains("qemu_efi") || lower.contains("edk2");
+    }
+
+    /**
+     * Validates both firmware architecture match and actual file presence/readability on disk.
+     */
+    public static String validateFirmwareFile(String architecture, String firmwarePath) {
+        if (firmwarePath == null || firmwarePath.trim().isEmpty()) {
+            return "Firmware path is empty.";
+        }
+        if (!PathSecurity.isSafeBackingChainPath(firmwarePath)) {
+            return "Unsafe firmware path rejected: " + firmwarePath;
+        }
+        String archErr = validateFirmwareArch(architecture, firmwarePath);
+        if (archErr != null) {
+            return archErr;
+        }
+        java.io.File f = new java.io.File(firmwarePath.trim());
+        if (!f.isFile() || !f.canRead() || f.length() < 16L) {
+            return "Firmware image missing, unreadable, or truncated: " + firmwarePath;
         }
         return null;
     }

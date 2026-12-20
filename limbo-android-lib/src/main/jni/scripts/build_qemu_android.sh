@@ -34,6 +34,7 @@ USE_SDL="${USE_SDL:-true}"
 USE_VIRTFS="${USE_VIRTFS:-true}"
 BUILD_THREADS="${BUILD_THREADS:-$(nproc 2>/dev/null || echo 4)}"
 BUILD_QEMU="${BUILD_QEMU:-1}"
+BUILD_QEMU_IMG="${BUILD_QEMU_IMG:-1}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 JNI_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -462,6 +463,32 @@ if [[ "${BUILD_QEMU}" == "1" ]]; then
     fi
     QEMU_SO_OUT="${LIB_OUT_DIR}/${QEMU_SO_NAME}"
     cp -f "${BUILT_QEMU_SO}" "${QEMU_SO_OUT}"
+
+    # Build and stage genuine qemu-img tool as libqemu-img.so (matches QemuImgManager.java)
+    QEMU_IMG_OUT=""
+    if [[ "${BUILD_QEMU_IMG}" == "1" ]]; then
+        echo "Building QEMU ${QEMU_VERSION} target qemu-img with ${BUILD_THREADS} threads..."
+        ninja -C "${WORK_DIR}/qemu-build" -j "${BUILD_THREADS}" qemu-img 2>&1 | tee "${LOG_DIR}/qemu-img-build.log"
+        BUILT_QEMU_IMG="$(find "${WORK_DIR}/qemu-build" -maxdepth 3 -type f -name 'qemu-img' -print -quit || true)"
+        if [[ -z "${BUILT_QEMU_IMG}" || ! -f "${BUILT_QEMU_IMG}" ]]; then
+            echo "ERROR: QEMU build did not produce qemu-img binary." >&2
+            exit 1
+        fi
+        IMG_HDR="$("${READELF}" -h "${BUILT_QEMU_IMG}")"
+        if ! echo "${IMG_HDR}" | grep -q "ELF64" || ! echo "${IMG_HDR}" | grep -q "AArch64"; then
+            echo "ERROR: Built qemu-img is not an ELF64 AArch64 binary!" >&2
+            exit 1
+        fi
+        IMG_NEEDED="$("${READELF}" -d "${BUILT_QEMU_IMG}" | grep NEEDED || true)"
+        if echo "${IMG_NEEDED}" | grep -qE "libc\.so\.6|libpthread\.so\.0"; then
+            echo "ERROR: Built qemu-img leaks glibc DT_NEEDED dependencies!" >&2
+            exit 1
+        fi
+        QEMU_IMG_OUT="${LIB_OUT_DIR}/libqemu-img.so"
+        cp -f "${BUILT_QEMU_IMG}" "${QEMU_IMG_OUT}"
+        chmod 0755 "${QEMU_IMG_OUT}"
+        echo "[OK-ELF] Staged ELF64 AArch64 qemu-img -> ${QEMU_IMG_OUT}"
+    fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -511,6 +538,7 @@ fi
     echo "deps_prefix=${DEPS_PREFIX}"
     echo "qemu_shared_lib_patch=$(basename "${QEMU_PATCH}")"
     echo "qemu_bionic_patch=$(basename "${QEMU_BIONIC_PATCH}")"
+    echo "qemu_img_staged=$( [[ -n "${QEMU_IMG_OUT:-}" && -f "${QEMU_IMG_OUT:-}" ]] && echo true || echo false )"
     echo "build_timestamp_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "${TOOLCHAIN_MANIFEST}"
 

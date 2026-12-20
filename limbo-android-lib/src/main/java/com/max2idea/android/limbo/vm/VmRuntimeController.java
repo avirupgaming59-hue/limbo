@@ -216,6 +216,42 @@ public class VmRuntimeController implements Closeable {
         }
     }
 
+    /**
+     * Forces termination cleanup for this VM instance ONLY when explicitly authorized by the user.
+     * Never affects any other VM instance.
+     */
+    public void forceStopWithAuthorization(boolean userAuthorized, String reason) {
+        if (!userAuthorized) {
+            logger.warn(VmDiagnosticsLogger.Category.RUNTIME,
+                    "Rejected unauthorized forced termination attempt for " + instance.getVmId());
+            throw new SecurityException("Forced VM termination requires explicit user authorization.");
+        }
+        String effectiveReason = (reason == null || reason.trim().isEmpty())
+                ? "Force-stopped by authorized user" : reason.trim();
+        VmRuntime.State current = getState();
+        if (current == VmRuntime.State.STOPPED) {
+            closeChannels();
+            return;
+        }
+        if (lifecycleManager.isTransitionAllowed(current, VmRuntime.State.STOPPING)) {
+            lifecycleManager.transition(instance, VmRuntime.State.STOPPING, effectiveReason);
+        }
+        try {
+            closeChannels();
+        } finally {
+            instance.getRuntime().setExitCode(-9);
+            instance.getRuntime().setLastError(effectiveReason);
+            if (lifecycleManager.isTransitionAllowed(getState(), VmRuntime.State.STOPPED)) {
+                lifecycleManager.transition(instance, VmRuntime.State.STOPPED, effectiveReason);
+            } else {
+                instance.getRuntime().setAllocatedRamMB(0);
+                instance.getRuntime().setNativeHandleId(-1L);
+                instance.getRuntime().setState(VmRuntime.State.STOPPED);
+            }
+            logger.warn(VmDiagnosticsLogger.Category.RUNTIME, "Forced VM stop completed: " + effectiveReason);
+        }
+    }
+
     public void handleUnexpectedCrash(int exitCode, String errorMessage, Throwable cause) {
         closeChannels();
         instance.getRuntime().setExitCode(exitCode);
