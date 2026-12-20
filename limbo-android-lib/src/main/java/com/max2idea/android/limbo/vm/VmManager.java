@@ -10,7 +10,10 @@ import com.max2idea.android.limbo.security.KeystoreCredentialStore;
 import com.max2idea.android.limbo.security.PathSecurity;
 import com.max2idea.android.limbo.storage.StorageManager;
 
+import org.json.JSONException;
+
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -65,6 +68,34 @@ public class VmManager {
 
     public VmProfileStore getProfileStore() {
         return profileStore;
+    }
+
+    /**
+     * Applies and persists a runtime preset for a stopped VM. Active guests cannot
+     * have their hardware profile changed underneath the running QEMU instance.
+     */
+    public synchronized VmProfile applyRuntimePreset(String vmId, VmRuntimePresets.Preset preset)
+            throws IOException, JSONException {
+        if (vmId == null || vmId.trim().isEmpty()) {
+            throw new IllegalArgumentException("VM identifier is required");
+        }
+        String safeId = PathSecurity.sanitizeVmId(vmId);
+        VmInstance instance = instances.get(safeId);
+        if (instance != null && instance.getRuntime().isActive()) {
+            throw new IllegalStateException("Runtime preset can only be changed while the VM is stopped");
+        }
+
+        VmProfile source = instance != null ? instance.getProfile() : profileStore.load(safeId);
+        if (source == null) {
+            throw new IllegalArgumentException("No saved VM profile exists for " + safeId);
+        }
+
+        VmProfile updated = VmRuntimePresets.apply(source, preset);
+        profileStore.save(updated);
+        if (instance != null) {
+            instance.replaceProfile(updated);
+        }
+        return updated;
     }
 
     public VmLifecycleManager getLifecycleManager() {
