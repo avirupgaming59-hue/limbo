@@ -2,7 +2,7 @@ diff --git a/meson_options.txt b/meson_options.txt
 --- a/meson_options.txt
 +++ b/meson_options.txt
 @@ -1,6 +1,9 @@
- # These options do not correspond to an --enable/--disable-* option
+ # These options do not correspond to a --enable/--disable-* option
  # on the configure script command line.  If you add more, list them in
  # scripts/meson-buildoptions.py's SKIP_OPTIONS constant too.
  
